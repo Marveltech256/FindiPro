@@ -10,6 +10,7 @@ import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../core/config/supabase_config.dart';
+import '../core/config/backend_capabilities.dart';
 import '../core/utils/uuid_utils.dart';
 import '../firebase_options.dart';
 import '../models/user_model.dart';
@@ -30,16 +31,21 @@ import '../screens/quotation/quotations_list_screen.dart';
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
     if (Firebase.apps.isEmpty) {
-      await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+      await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform);
     }
   } catch (e) {
-    debugPrint('>>> [FCM Background] Firebase initialization note: $e');
+    debugPrint('[FCM Background]');
   }
 
-  final title = message.notification?.title ?? message.data['title']?.toString() ?? 'FindiPro Notification';
-  final body = message.notification?.body ?? message.data['body']?.toString() ?? 'You have a new update';
+  final title = message.notification?.title ??
+      message.data['title']?.toString() ??
+      'FindiPro Notification';
+  final body = message.notification?.body ??
+      message.data['body']?.toString() ??
+      'You have a new update';
 
-  debugPrint('>>> [FCM Background] Message received: ID=${message.messageId}, Type=${message.data['type']}, Title=$title');
+  debugPrint('[FCM Background]');
 
   // If the payload did not include a system notification block, display a high-priority local notification banner
   if (message.notification == null) {
@@ -48,7 +54,8 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       const androidDetails = AndroidNotificationDetails(
         'high_importance_channel',
         'High Importance Notifications',
-        channelDescription: 'This channel is used for important FindiPro notifications.',
+        channelDescription:
+            'This channel is used for important FindiPro notifications.',
         importance: Importance.max,
         priority: Priority.high,
         icon: '@mipmap/ic_launcher',
@@ -75,7 +82,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
         payload: jsonEncode(message.data),
       );
     } catch (e) {
-      debugPrint('>>> [FCM Background] Local notification fallback error: $e');
+      debugPrint('[FCM Background]');
     }
   }
 }
@@ -84,17 +91,20 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// and Flutter Local Notifications.
 class PushNotificationService {
   // Singleton pattern
-  static final PushNotificationService _instance = PushNotificationService._internal();
+  static final PushNotificationService _instance =
+      PushNotificationService._internal();
   factory PushNotificationService() => _instance;
   PushNotificationService._internal();
 
   FirebaseMessaging get _messaging => FirebaseMessaging.instance;
-  final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
   final UserRepository _userRepo = UserRepository();
 
   static const String _channelId = 'high_importance_channel';
   static const String _channelName = 'High Importance Notifications';
-  static const String _channelDescription = 'This channel is used for important FindiPro notifications.';
+  static const String _channelDescription =
+      'This channel is used for important FindiPro notifications.';
 
   /// Global navigator key for notification tap routing.
   static GlobalKey<NavigatorState>? navigatorKey;
@@ -114,7 +124,8 @@ class PushNotificationService {
   /// permission requests, and foreground/background/tap listeners.
   Future<void> initialize({GlobalKey<NavigatorState>? navKey}) async {
     if (_isInitialized) {
-      debugPrint('>>> [PushNotificationService] Already initialized. Skipping duplicate init.');
+      debugPrint(
+          '>>> [PushNotificationService] Already initialized. Skipping duplicate init.');
       if (navKey != null) navigatorKey = navKey;
       return;
     }
@@ -123,6 +134,18 @@ class PushNotificationService {
       navigatorKey = navKey;
     }
 
+    if (kIsWeb) {
+      // Browser inbox stays on the shared realtime feed. No native notification API.
+      FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user == null) {
+          stopRealtimeNotificationListener();
+        } else {
+          startRealtimeNotificationListener(user.uid);
+        }
+      });
+      _isInitialized = true;
+      return;
+    }
     debugPrint('>>> [PushNotificationService] Starting initialization...');
 
     try {
@@ -133,7 +156,7 @@ class PushNotificationService {
       await _initializeLocalNotifications();
 
       // 3. Request Notification Permission
-      final settings = await _messaging.requestPermission(
+      await _messaging.requestPermission(
         alert: true,
         announcement: false,
         badge: true,
@@ -143,7 +166,7 @@ class PushNotificationService {
         sound: true,
       );
 
-      debugPrint('>>> [PushNotificationService] Permission status: ${settings.authorizationStatus}');
+      debugPrint('[PushNotificationService]');
 
       // 4. Set foreground notification presentation options
       await _messaging.setForegroundNotificationPresentationOptions(
@@ -155,47 +178,49 @@ class PushNotificationService {
       // 5. Fetch initial FCM device token
       try {
         _currentFcmToken = await _messaging.getToken();
-        debugPrint('>>> [PushNotificationService] FCM Token obtained: $_currentFcmToken');
+        debugPrint('[PushNotificationService]');
 
         final currentUser = FirebaseAuth.instance.currentUser;
         if (currentUser != null && _currentFcmToken != null) {
           await syncTokenForUser(currentUser.uid);
         }
       } catch (e) {
-        debugPrint('>>> [PushNotificationService] getToken note (non-fatal): $e');
+        debugPrint('[PushNotificationService]');
       }
 
       // 6. Listen for token refresh events
       _tokenRefreshSub?.cancel();
       _tokenRefreshSub = _messaging.onTokenRefresh.listen((newToken) async {
-        debugPrint('>>> [PushNotificationService] FCM Token refreshed: $newToken');
+        debugPrint('[PushNotificationService]');
         _currentFcmToken = newToken;
         final currentUser = FirebaseAuth.instance.currentUser;
         if (currentUser != null) {
           await syncTokenForUser(currentUser.uid, tokenOverride: newToken);
         }
       }, onError: (e) {
-        debugPrint('>>> [PushNotificationService] onTokenRefresh error: $e');
+        debugPrint('[PushNotificationService]');
       });
 
       // 7. Listen for foreground notifications
       _foregroundSub?.cancel();
-      _foregroundSub = FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-        debugPrint('>>> [PushNotificationService] Foreground message received: ${message.messageId}');
+      _foregroundSub =
+          FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+        debugPrint('[PushNotificationService]');
         _handleForegroundMessage(message);
       });
 
       // 8. Listen for notification tap when app is in background
       _onMessageOpenedAppSub?.cancel();
-      _onMessageOpenedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
-        debugPrint('>>> [PushNotificationService] Notification opened from background: ${message.messageId}');
+      _onMessageOpenedAppSub =
+          FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+        debugPrint('[PushNotificationService]');
         handleNotificationPayload(message.data);
       });
 
       // 9. Check if app was launched from a terminated state notification tap
       final initialMessage = await _messaging.getInitialMessage();
       if (initialMessage != null) {
-        debugPrint('>>> [PushNotificationService] App launched from terminated state notification: ${initialMessage.messageId}');
+        debugPrint('[PushNotificationService]');
         // Allow the UI to finish building before routing
         WidgetsBinding.instance.addPostFrameCallback((_) {
           handleNotificationPayload(initialMessage.data);
@@ -205,11 +230,12 @@ class PushNotificationService {
       // 10. Automatically sync device token and listen for real-time notifications on login/switch
       FirebaseAuth.instance.authStateChanges().listen((user) async {
         if (user != null) {
-          debugPrint('>>> [PushNotificationService] Auth state changed: Logged in (${user.uid})');
+          debugPrint('[PushNotificationService]');
           await syncTokenForUser(user.uid);
           startRealtimeNotificationListener(user.uid);
         } else {
-          debugPrint('>>> [PushNotificationService] Auth state changed: Logged out');
+          debugPrint(
+              '>>> [PushNotificationService] Auth state changed: Logged out');
           stopRealtimeNotificationListener();
         }
       });
@@ -217,7 +243,7 @@ class PushNotificationService {
       _isInitialized = true;
       debugPrint('>>> [PushNotificationService] Initialization SUCCESS');
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Initialization error (non-fatal): $e');
+      debugPrint('[PushNotificationService]');
     }
   }
 
@@ -226,7 +252,7 @@ class PushNotificationService {
     try {
       tz.initializeTimeZones();
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Timezone init note: $e');
+      debugPrint('[PushNotificationService]');
     }
 
     const androidChannel = AndroidNotificationChannel(
@@ -238,15 +264,17 @@ class PushNotificationService {
       enableVibration: true,
     );
 
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    final androidPlugin =
+        _localNotifications.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
 
     if (androidPlugin != null) {
       await androidPlugin.createNotificationChannel(androidChannel);
       await androidPlugin.requestNotificationsPermission();
     }
 
-    const initializationSettingsAndroid = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const initializationSettingsAndroid =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
     const initializationSettingsDarwin = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -262,7 +290,7 @@ class PushNotificationService {
     await _localNotifications.initialize(
       settings: initializationSettings,
       onDidReceiveNotificationResponse: (NotificationResponse response) {
-        debugPrint('>>> [PushNotificationService] Local notification response tapped: ${response.payload}');
+        debugPrint('[PushNotificationService]');
         if (response.payload != null && response.payload!.isNotEmpty) {
           try {
             final Map<String, dynamic> data = Map<String, dynamic>.from(
@@ -270,7 +298,7 @@ class PushNotificationService {
             );
             handleNotificationPayload(data);
           } catch (e) {
-            debugPrint('>>> [PushNotificationService] Error parsing notification payload: $e');
+            debugPrint('[PushNotificationService]');
           }
         }
       },
@@ -282,8 +310,12 @@ class PushNotificationService {
     final notification = message.notification;
     final data = message.data;
 
-    final title = notification?.title ?? data['title']?.toString() ?? 'FindiPro Notification';
-    final body = notification?.body ?? data['body']?.toString() ?? 'You have a new update';
+    final title = notification?.title ??
+        data['title']?.toString() ??
+        'FindiPro Notification';
+    final body = notification?.body ??
+        data['body']?.toString() ??
+        'You have a new update';
 
     final androidDetails = AndroidNotificationDetails(
       _channelId,
@@ -319,7 +351,7 @@ class PushNotificationService {
         payload: payloadString,
       );
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Failed to show local notification: $e');
+      debugPrint('[PushNotificationService]');
     }
   }
 
@@ -334,7 +366,7 @@ class PushNotificationService {
     final listenerStartedAt = DateTime.now().toUtc();
     bool isFirstEmission = true;
 
-    debugPrint('>>> [PushNotificationService] Starting Realtime notification listener for $userId ($userUuid)');
+    debugPrint('[PushNotificationService]');
 
     try {
       _realtimeNotifSub = SupabaseConfig.client
@@ -350,7 +382,7 @@ class PushNotificationService {
                 final id = row['id']?.toString();
                 if (id != null) _notifiedIds.add(id);
               }
-              debugPrint('>>> [PushNotificationService] Seeded ${rows.length} existing notifications without alerting.');
+              debugPrint('[PushNotificationService]');
               return;
             }
 
@@ -367,12 +399,15 @@ class PushNotificationService {
                 _notifiedIds.add(id);
 
                 // Skip historical notifications created before this session
-                if (createdAt != null && createdAt.isBefore(listenerStartedAt)) {
+                if (createdAt != null &&
+                    createdAt.isBefore(listenerStartedAt)) {
                   continue;
                 }
 
-                final title = (row['title'] ?? 'FindiPro Notification').toString();
-                final body = (row['body'] ?? 'You have a new update').toString();
+                final title =
+                    (row['title'] ?? 'FindiPro Notification').toString();
+                final body =
+                    (row['body'] ?? 'You have a new update').toString();
                 final data = row['data'] is Map<String, dynamic>
                     ? Map<String, dynamic>.from(row['data'] as Map)
                     : <String, dynamic>{
@@ -391,10 +426,10 @@ class PushNotificationService {
               }
             }
           }, onError: (e) {
-            debugPrint('>>> [PushNotificationService] Realtime notification listener error: $e');
+            debugPrint('[PushNotificationService]');
           });
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Realtime stream note: $e');
+      debugPrint('[PushNotificationService]');
     }
   }
 
@@ -403,7 +438,8 @@ class PushNotificationService {
     _realtimeNotifSub?.cancel();
     _realtimeNotifSub = null;
     _activeListeningUserId = null;
-    debugPrint('>>> [PushNotificationService] Realtime notification listener stopped.');
+    debugPrint(
+        '>>> [PushNotificationService] Realtime notification listener stopped.');
   }
 
   /// Public helper to trigger a local push notification banner.
@@ -413,6 +449,17 @@ class PushNotificationService {
     required String body,
     required Map<String, dynamic> payload,
   }) async {
+    if (kIsWeb) {
+      final context = navigatorKey?.currentContext;
+      if (context != null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text('$title: $body'),
+            action: SnackBarAction(
+                label: 'Open',
+                onPressed: () => handleNotificationPayload(payload))));
+      }
+      return;
+    }
     final androidDetails = AndroidNotificationDetails(
       _channelId,
       _channelName,
@@ -446,7 +493,7 @@ class PushNotificationService {
         payload: jsonEncode(payload),
       );
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Error showing local banner: $e');
+      debugPrint('[PushNotificationService]');
     }
   }
 
@@ -458,6 +505,7 @@ class PushNotificationService {
     required Duration delay,
     required Map<String, dynamic> payload,
   }) async {
+    if (kIsWeb) return;
     try {
       final scheduledDate = tz.TZDateTime.now(tz.local).add(delay);
 
@@ -493,19 +541,20 @@ class PushNotificationService {
         payload: jsonEncode(payload),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
-      debugPrint('>>> [PushNotificationService] Scheduled local notification ($id) for $scheduledDate');
+      debugPrint('[PushNotificationService]');
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Error scheduling local notification: $e');
+      debugPrint('[PushNotificationService]');
     }
   }
 
   /// Cancels a scheduled local notification by ID.
   Future<void> cancelLocalNotification(int id) async {
+    if (kIsWeb) return;
     try {
       await _localNotifications.cancel(id: id);
-      debugPrint('>>> [PushNotificationService] Cancelled local notification ($id)');
+      debugPrint('[PushNotificationService]');
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Error cancelling local notification: $e');
+      debugPrint('[PushNotificationService]');
     }
   }
 
@@ -516,9 +565,12 @@ class PushNotificationService {
     // Start real-time notification listener for active user
     startRealtimeNotificationListener(userId);
 
-    final token = tokenOverride ?? _currentFcmToken ?? await _messaging.getToken();
+    if (kIsWeb) return;
+    final token =
+        tokenOverride ?? _currentFcmToken ?? await _messaging.getToken();
     if (token == null || token.trim().isEmpty) {
-      debugPrint('>>> [PushNotificationService.syncTokenForUser] Token is null or empty. Skipping sync.');
+      debugPrint(
+          '>>> [PushNotificationService.syncTokenForUser] Token is null or empty. Skipping sync.');
       return;
     }
 
@@ -535,18 +587,17 @@ class PushNotificationService {
       'updated_at': nowIso,
     };
 
-    debugPrint('>>> [PushNotificationService.syncTokenForUser] Upserting device token for user $userId (UUID $userUuid)');
+    debugPrint('[PushNotificationService.syncTokenForUser]');
 
     try {
-      await SupabaseConfig.client
-          .from('user_device_tokens')
-          .upsert(
+      await SupabaseConfig.client.from('user_device_tokens').upsert(
             deviceTokenPayload,
             onConflict: 'user_id, fcm_token',
           );
-      debugPrint('>>> [PushNotificationService.syncTokenForUser] Device token synced SUCCESS');
+      debugPrint(
+          '>>> [PushNotificationService.syncTokenForUser] Device token synced SUCCESS');
     } catch (e) {
-      debugPrint('>>> [PushNotificationService.syncTokenForUser] Upsert note ($e), attempting resilient fallback...');
+      debugPrint('[PushNotificationService.syncTokenForUser]');
       try {
         final existing = await SupabaseConfig.client
             .from('user_device_tokens')
@@ -558,25 +609,24 @@ class PushNotificationService {
         if (existing != null) {
           await SupabaseConfig.client
               .from('user_device_tokens')
-              .update({'is_active': true, 'updated_at': nowIso})
-              .eq('id', existing['id']);
+              .update({'is_active': true, 'updated_at': nowIso}).eq(
+                  'id', existing['id']);
         } else {
           await SupabaseConfig.client
               .from('user_device_tokens')
               .insert(deviceTokenPayload);
         }
-        debugPrint('>>> [PushNotificationService.syncTokenForUser] Resilient device token synced SUCCESS');
+        debugPrint(
+            '>>> [PushNotificationService.syncTokenForUser] Resilient device token synced SUCCESS');
       } catch (innerError) {
-        debugPrint('>>> [PushNotificationService.syncTokenForUser] Resilient sync note: $innerError');
+        debugPrint('[PushNotificationService.syncTokenForUser]');
       }
     }
 
     // Also update profiles.fcm_token for legacy schema compatibility
     try {
-      await SupabaseConfig.client
-          .from('profiles')
-          .update({'fcm_token': token.trim(), 'updated_at': nowIso})
-          .eq('id', userUuid);
+      await SupabaseConfig.client.from('profiles').update(
+          {'fcm_token': token.trim(), 'updated_at': nowIso}).eq('id', userUuid);
     } catch (_) {}
   }
 
@@ -584,10 +634,12 @@ class PushNotificationService {
   Future<void> deactivateToken({String? userId}) async {
     stopRealtimeNotificationListener();
 
+    if (kIsWeb) return;
     final token = _currentFcmToken ?? await _messaging.getToken();
     if (token == null || token.trim().isEmpty) return;
 
-    debugPrint('>>> [PushNotificationService.deactivateToken] Deactivating device token...');
+    debugPrint(
+        '>>> [PushNotificationService.deactivateToken] Deactivating device token...');
 
     try {
       final nowIso = DateTime.now().toUtc().toIso8601String();
@@ -602,30 +654,30 @@ class PushNotificationService {
             .eq('user_id', userUuid)
             .eq('fcm_token', token.trim());
       } else {
-        await SupabaseConfig.client
-            .from('user_device_tokens')
-            .update({
-              'is_active': false,
-              'updated_at': nowIso,
-            })
-            .eq('fcm_token', token.trim());
+        await SupabaseConfig.client.from('user_device_tokens').update({
+          'is_active': false,
+          'updated_at': nowIso,
+        }).eq('fcm_token', token.trim());
       }
-      debugPrint('>>> [PushNotificationService.deactivateToken] Token deactivated SUCCESS');
+      debugPrint(
+          '>>> [PushNotificationService.deactivateToken] Token deactivated SUCCESS');
     } catch (e) {
-      debugPrint('>>> [PushNotificationService.deactivateToken] Deactivation note (non-fatal): $e');
+      debugPrint('[PushNotificationService.deactivateToken]');
     }
   }
 
   /// Handles routing when a notification (foreground, background, or terminated) is tapped.
   Future<void> handleNotificationPayload(Map<String, dynamic> data) async {
-    debugPrint('>>> [PushNotificationService.handleNotificationPayload] Processing payload: $data');
+    debugPrint('[PushNotificationService.handleNotificationPayload]');
 
     final type = (data['type'] ?? '').toString().trim().toLowerCase();
     final navState = navigatorKey?.currentState;
 
     if (navState == null) {
-      debugPrint('>>> [PushNotificationService] NavigatorState not available yet. Retrying in 500ms...');
-      Future.delayed(const Duration(milliseconds: 500), () => handleNotificationPayload(data));
+      debugPrint(
+          '>>> [PushNotificationService] NavigatorState not available yet. Retrying in 500ms...');
+      Future.delayed(const Duration(milliseconds: 500),
+          () => handleNotificationPayload(data));
       return;
     }
 
@@ -642,7 +694,8 @@ class PushNotificationService {
         case 'quotation_accepted':
         case 'quotation_rejected':
         case 'quotation':
-          final quotationId = (data['quotation_id'] ?? data['quotationId'] ?? '').toString();
+          final quotationId =
+              (data['quotation_id'] ?? data['quotationId'] ?? '').toString();
           if (quotationId.isNotEmpty) {
             navState.push(
               MaterialPageRoute(
@@ -684,13 +737,15 @@ class PushNotificationService {
           break;
 
         case 'service_reminder':
-          final providerId = (data['provider_id'] ?? data['providerId'] ?? '').toString();
+          final providerId =
+              (data['provider_id'] ?? data['providerId'] ?? '').toString();
           if (providerId.isNotEmpty) {
             try {
               final provider = await _userRepo.getUser(providerId);
               if (provider != null) {
                 navState.push(
-                  MaterialPageRoute(builder: (_) => ProviderDetailScreen(provider: provider)),
+                  MaterialPageRoute(
+                      builder: (_) => ProviderDetailScreen(provider: provider)),
                 );
                 break;
               }
@@ -709,7 +764,7 @@ class PushNotificationService {
           break;
       }
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Navigation routing error: $e');
+      debugPrint('[PushNotificationService]');
       // Graceful fallback to NotificationsScreen
       try {
         navState.push(
@@ -728,16 +783,26 @@ class PushNotificationService {
     if (currentUid == null) return;
 
     final senderId = (data['sender_id'] ?? data['senderId'] ?? '').toString();
-    final recipientId = (data['recipient_id'] ?? data['recipientId'] ?? '').toString();
-    final conversationId = (data['conversation_id'] ?? data['conversationId'] ?? '').toString();
-    final bookingId = (data['booking_id'] ?? data['bookingId'] ?? data['job_id'] ?? data['jobId'] ?? '').toString();
+    final recipientId =
+        (data['recipient_id'] ?? data['recipientId'] ?? '').toString();
+    final conversationId =
+        (data['conversation_id'] ?? data['conversationId'] ?? '').toString();
+    final bookingId = (data['booking_id'] ??
+            data['bookingId'] ??
+            data['job_id'] ??
+            data['jobId'] ??
+            '')
+        .toString();
 
     final otherUserId = (senderId.isNotEmpty && senderId != currentUid)
         ? senderId
-        : (recipientId.isNotEmpty && recipientId != currentUid ? recipientId : senderId);
+        : (recipientId.isNotEmpty && recipientId != currentUid
+            ? recipientId
+            : senderId);
 
     if (otherUserId.isEmpty) {
-      navState.push(MaterialPageRoute(builder: (_) => const NotificationsScreen()));
+      navState
+          .push(MaterialPageRoute(builder: (_) => const NotificationsScreen()));
       return;
     }
 
@@ -745,7 +810,7 @@ class PushNotificationService {
     try {
       otherUser = await _userRepo.getUser(otherUserId);
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] Error fetching chat partner user: $e');
+      debugPrint('[PushNotificationService]');
     }
 
     navState.push(
@@ -767,7 +832,8 @@ class PushNotificationService {
     Map<String, dynamic> data,
     NavigatorState navState,
   ) async {
-    final providerId = (data['provider_id'] ?? data['providerId'] ?? '').toString();
+    final providerId =
+        (data['provider_id'] ?? data['providerId'] ?? '').toString();
 
     if (providerId.isNotEmpty) {
       UserModel? providerUser;
@@ -814,6 +880,29 @@ class PushNotificationService {
   }) async {
     if (recipientUserId.trim().isEmpty) return;
 
+    if (BackendCapabilities.secureBackend) {
+      try {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        if (token == null) return;
+        await SupabaseConfig.client.functions
+            .invoke('send-push-notification', headers: {
+          'Authorization': 'Bearer $token'
+        }, body: {
+          'recipient_id': UuidUtils.firebaseUidToUuid(recipientUserId),
+          'data': {
+            if (extraData != null) ...extraData,
+            'type': type,
+            if (messageId != null) 'message_id': messageId,
+            if (requestId != null) 'request_id': requestId,
+            if (bookingId != null) 'booking_id': bookingId,
+            if (jobId != null) 'job_id': jobId,
+          },
+        });
+      } catch (_) {
+        debugPrint('[PushNotificationService] Push dispatch deferred.');
+      }
+      return;
+    }
     final senderUuid = UuidUtils.firebaseUidToUuid(senderUserId);
     final recipientUuid = UuidUtils.firebaseUidToUuid(recipientUserId);
 
@@ -822,7 +911,8 @@ class PushNotificationService {
         senderUserId == recipientUserId ||
         senderUuid == recipientUserId ||
         senderUserId == recipientUuid) {
-      debugPrint('>>> [PushNotificationService.sendPushNotificationToUser] Skipping self-notification.');
+      debugPrint(
+          '>>> [PushNotificationService.sendPushNotificationToUser] Skipping self-notification.');
       return;
     }
 
@@ -834,10 +924,12 @@ class PushNotificationService {
           .or('user_id.eq.$recipientUuid,user_id.eq.$recipientUserId')
           .eq('is_active', true);
 
-      final List<Map<String, dynamic>> tokenRecords = List<Map<String, dynamic>>.from(rows);
+      final List<Map<String, dynamic>> tokenRecords =
+          List<Map<String, dynamic>>.from(rows);
 
       if (tokenRecords.isEmpty) {
-        debugPrint('>>> [PushNotificationService.sendPushNotificationToUser] No active tokens in user_device_tokens. Checking profiles fallback...');
+        debugPrint(
+            '>>> [PushNotificationService.sendPushNotificationToUser] No active tokens in user_device_tokens. Checking profiles fallback...');
         try {
           final profileRow = await SupabaseConfig.client
               .from('profiles')
@@ -851,36 +943,42 @@ class PushNotificationService {
               'fcm_token': profToken.trim(),
               'platform': 'android',
             });
-            debugPrint('>>> [PushNotificationService.sendPushNotificationToUser] Resolved fallback token from profiles: $profToken');
+            debugPrint('[PushNotificationService.sendPushNotificationToUser]');
           }
         } catch (e) {
-          debugPrint('>>> [PushNotificationService.sendPushNotificationToUser] Profiles fallback note: $e');
+          debugPrint('[PushNotificationService.sendPushNotificationToUser]');
         }
       }
 
       if (tokenRecords.isEmpty) {
-        debugPrint('>>> [PushNotificationService.sendPushNotificationToUser] No active tokens found for recipient: $recipientUuid');
+        debugPrint('[PushNotificationService.sendPushNotificationToUser]');
         return;
       }
 
       // Title & Body resolution
       final notificationTitle = (title != null && title.trim().isNotEmpty)
           ? title.trim()
-          : (senderName != null && senderName.trim().isNotEmpty ? senderName.trim() : 'FindiPro Notification');
+          : (senderName != null && senderName.trim().isNotEmpty
+              ? senderName.trim()
+              : 'FindiPro Notification');
 
       final notificationBody = (body != null && body.trim().isNotEmpty)
           ? body.trim()
-          : (messageText != null ? messageText.trim() : 'You have a new update');
+          : (messageText != null
+              ? messageText.trim()
+              : 'You have a new update');
 
-      final effectiveConversationId = (conversationId != null && conversationId.isNotEmpty)
-          ? conversationId
-          : (type == 'message' ? '${senderUuid}_$recipientUuid' : null);
+      final effectiveConversationId =
+          (conversationId != null && conversationId.isNotEmpty)
+              ? conversationId
+              : (type == 'message' ? '${senderUuid}_$recipientUuid' : null);
 
       final Map<String, dynamic> dataPayload = {
         'type': type,
         'sender_id': senderUserId,
         'recipient_id': recipientUserId,
-        if (effectiveConversationId != null) 'conversation_id': effectiveConversationId,
+        if (effectiveConversationId != null)
+          'conversation_id': effectiveConversationId,
         if (messageId != null && messageId.isNotEmpty) 'message_id': messageId,
         if (requestId != null && requestId.isNotEmpty) 'request_id': requestId,
         if (bookingId != null && bookingId.isNotEmpty) 'booking_id': bookingId,
@@ -891,7 +989,7 @@ class PushNotificationService {
         if (extraData != null) ...extraData,
       };
 
-      debugPrint('>>> [PushNotificationService.sendPushNotificationToUser] Dispatching [$type] to ${tokenRecords.length} active token(s) for user $recipientUuid');
+      debugPrint('[PushNotificationService.sendPushNotificationToUser]');
 
       // Rule 9: If recipient has multiple devices, send to all active tokens
       for (final record in tokenRecords) {
@@ -916,24 +1014,23 @@ class PushNotificationService {
                   await SupabaseConfig.client
                       .from('user_device_tokens')
                       .update({
-                        'is_active': false,
-                        'updated_at': DateTime.now().toUtc().toIso8601String(),
-                      })
-                      .eq('id', tokenId);
-                  debugPrint('>>> [PushNotificationService] Deactivated expired/invalid token: $tokenId');
+                    'is_active': false,
+                    'updated_at': DateTime.now().toUtc().toIso8601String(),
+                  }).eq('id', tokenId);
+                  debugPrint('[PushNotificationService]');
                 } catch (e) {
-                  debugPrint('>>> [PushNotificationService] Note deactivating token: $e');
+                  debugPrint('[PushNotificationService]');
                 }
               }
             },
           );
         } catch (e) {
-          debugPrint('>>> [PushNotificationService] Error sending to token ($token): $e');
+          debugPrint('[PushNotificationService]');
         }
       }
     } catch (e) {
       // Rule 11: Push notification failure MUST NEVER cause message sending to fail
-      debugPrint('>>> [PushNotificationService.sendPushNotificationToUser] Note (non-fatal): $e');
+      debugPrint('[PushNotificationService.sendPushNotificationToUser]');
     }
   }
 
@@ -955,16 +1052,18 @@ class PushNotificationService {
         'data': data,
       };
 
-      debugPrint('>>> [PushNotificationService] Invoking send-push-notification edge function...');
+      debugPrint(
+          '>>> [PushNotificationService] Invoking send-push-notification edge function...');
       final edgeResponse = await SupabaseConfig.client.functions.invoke(
         'send-push-notification',
         body: payload,
       );
 
-      debugPrint('>>> [PushNotificationService] Edge function status: ${edgeResponse.status}, data: ${edgeResponse.data}');
+      debugPrint('[PushNotificationService]');
 
       if (edgeResponse.status == 200) {
-        debugPrint('>>> [PushNotificationService] Push dispatched via Supabase function SUCCESS');
+        debugPrint(
+            '>>> [PushNotificationService] Push dispatched via Supabase function SUCCESS');
         return;
       }
 
@@ -976,7 +1075,7 @@ class PushNotificationService {
         await onInvalidToken();
       }
     } catch (e) {
-      debugPrint('>>> [PushNotificationService] _sendFcmPayload error (non-fatal): $e');
+      debugPrint('[PushNotificationService]');
     }
   }
 }

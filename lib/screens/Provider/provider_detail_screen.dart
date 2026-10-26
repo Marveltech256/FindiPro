@@ -1,3 +1,7 @@
+import '../../models/provider_trust.dart';
+import '../../repositories/provider_trust_repository.dart';
+import '../../services/report_service.dart';
+import '../../core/widgets/provider_trust_card.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../core/utils/uuid_utils.dart';
@@ -30,6 +34,7 @@ class ProviderDetailScreen extends StatefulWidget {
 class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
   bool _isSaved = false;
   final _reviewRepo = ReviewRepository();
+  ProviderTrust _trust = const ProviderTrust();
   final _bookingRepo = BookingRepository();
   final _serviceRepo = ServiceRepository();
   final _userRepo = UserRepository();
@@ -48,6 +53,7 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
     _currentProvider = widget.provider;
     _refreshProviderData();
     _loadReviews();
+    _loadTrust();
     _loadServices();
 
     // Record viewed provider service for 24-hour pickup reminder
@@ -64,7 +70,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
 
   Future<void> _refreshProviderData() async {
     try {
-      final fresh = await _userRepo.getUser(widget.provider.uid, forceRefresh: true);
+      final fresh =
+          await _userRepo.getUser(widget.provider.uid, forceRefresh: true);
       if (fresh != null && mounted) {
         setState(() {
           _currentProvider = fresh;
@@ -96,20 +103,75 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
     if (currentUser == null) return false;
     final currentUid = currentUser.uid.trim().toLowerCase();
     final providerUid = widget.provider.uid.trim().toLowerCase();
-    if (currentUid.isNotEmpty && providerUid.isNotEmpty && currentUid == providerUid) {
+    if (currentUid.isNotEmpty &&
+        providerUid.isNotEmpty &&
+        currentUid == providerUid) {
       return true;
     }
-    final convertedCurrent = UuidUtils.firebaseUidToUuid(currentUser.uid).trim().toLowerCase();
-    final convertedProvider = UuidUtils.firebaseUidToUuid(widget.provider.uid).trim().toLowerCase();
+    final convertedCurrent =
+        UuidUtils.firebaseUidToUuid(currentUser.uid).trim().toLowerCase();
+    final convertedProvider =
+        UuidUtils.firebaseUidToUuid(widget.provider.uid).trim().toLowerCase();
     if (convertedCurrent == convertedProvider) return true;
-    if (convertedCurrent == providerUid || currentUid == convertedProvider) return true;
+    if (convertedCurrent == providerUid || currentUid == convertedProvider) {
+      return true;
+    }
 
     final currentEmail = (currentUser.email ?? '').trim().toLowerCase();
     final providerEmail = widget.provider.email.trim().toLowerCase();
-    if (currentEmail.isNotEmpty && providerEmail.isNotEmpty && currentEmail == providerEmail) {
+    if (currentEmail.isNotEmpty &&
+        providerEmail.isNotEmpty &&
+        currentEmail == providerEmail) {
       return true;
     }
     return false;
+  }
+
+  Future<void> _loadTrust() async {
+    final evidence =
+        await ProviderTrustRepository().getSummary(widget.provider.uid);
+    if (mounted) setState(() => _trust = evidence);
+  }
+
+  Future<bool> _canContact() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return false;
+    try {
+      if (await ReportService()
+          .isUserBlocked(userId: uid, otherUserId: widget.provider.uid)) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Contact is unavailable between these accounts.')));
+        }
+        return false;
+      }
+      return mounted;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Could not check contact permissions. Please retry.')));
+      }
+      return false;
+    }
+  }
+
+  Future<void> _blockProvider(bool block) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || _isSelf) return;
+    final success = block
+        ? await ReportService()
+            .blockUser(userId: uid, blockedUserId: widget.provider.uid)
+        : await ReportService()
+            .unblockUser(userId: uid, blockedUserId: widget.provider.uid);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(success
+              ? (block
+                  ? 'Provider blocked. Existing history remains available.'
+                  : 'Your block was removed.')
+              : 'Could not update blocking. Please retry.')));
+    }
   }
 
   Future<void> _loadReviews() async {
@@ -151,13 +213,15 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
     });
   }
 
-  void _onMessage() {
+  void _onMessage() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please log in to message this service provider.')),
+        const SnackBar(
+            content: Text('Please log in to message this service provider.')),
       );
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+      Navigator.push(
+          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
       return;
     }
 
@@ -169,6 +233,7 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
       return;
     }
 
+    if (!await _canContact() || !mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -188,7 +253,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please log in to request this service.')),
       );
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+      Navigator.push(
+          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
       return;
     }
 
@@ -200,6 +266,7 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
       return;
     }
 
+    if (!await _canContact() || !mounted) return;
     final res = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -207,28 +274,33 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
       ),
     );
     if (res == true) {
-      ServiceReminderService().recordServiceBooked(providerId: widget.provider.uid);
+      ServiceReminderService()
+          .recordServiceBooked(providerId: widget.provider.uid);
       _loadReviews();
     }
   }
 
-  void _onRequestQuotation() {
+  void _onRequestQuotation() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please log in to request a quotation.')),
       );
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+      Navigator.push(
+          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
       return;
     }
 
     if (_isSelf) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('You cannot request a quotation from your own account.')),
+        const SnackBar(
+            content:
+                Text('You cannot request a quotation from your own account.')),
       );
       return;
     }
 
+    if (!await _canContact() || !mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -243,7 +315,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please log in to write a review.')),
       );
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+      Navigator.push(
+          context, MaterialPageRoute(builder: (_) => const LoginScreen()));
       return;
     }
 
@@ -255,60 +328,49 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
       return;
     }
 
-    // Check if the user has a completed request with this provider
-    String? targetJobId;
-    String? targetBookingId;
-    String? targetSourceTable;
-
+    String? targetJobId, targetBookingId, targetHireRequestId;
     try {
       final requests = await _bookingRepo.getClientRequests(user.uid);
-      final providerUuid = UuidUtils.isValidUuid(widget.provider.uid)
-          ? widget.provider.uid
-          : UuidUtils.firebaseUidToUuid(widget.provider.uid);
-
-      final completedForProvider = requests.where((r) {
-        final pid = (r['provider_id'] ?? r['providerId'] ?? '').toString();
-        final status = (r['status'] ?? '').toString().toLowerCase();
-        final isMatch = pid == widget.provider.uid ||
-            pid == providerUuid ||
-            pid == widget.provider.name;
-        return isMatch && status == 'completed';
-      }).toList();
-
-      if (completedForProvider.isNotEmpty) {
-        final targetJob = completedForProvider.first;
-        final requestId = (targetJob['id'] ?? '').toString();
-        targetSourceTable = (targetJob['source_table'] ?? 'jobs').toString();
-
-        if (targetSourceTable == 'jobs') {
-          targetJobId = requestId.isNotEmpty ? requestId : null;
-        } else if (targetSourceTable == 'bookings') {
-          targetBookingId = requestId.isNotEmpty ? requestId : null;
+      final providerUuid = UuidUtils.firebaseUidToUuid(widget.provider.uid);
+      for (final request in requests) {
+        if (request['status'] != 'completed' ||
+            request['provider_id'] != providerUuid &&
+                !(request['provider_ids'] is List &&
+                    (request['provider_ids'] as List).contains(providerUuid))) {
+          continue;
         }
+        final source = request['source_table'];
+        final id = request['id']?.toString();
+        if (id == null || !UuidUtils.isValidUuid(id)) continue;
+        if (await _reviewRepo.hasReviewed(
+            customerId: user.uid,
+            jobId: source == 'jobs' ? id : null,
+            bookingId: source == 'bookings' ? id : null,
+            hireRequestId: source == 'hire_requests' ? id : null)) {
+          continue;
+        }
+        targetJobId = source == 'jobs' ? id : null;
+        targetBookingId = source == 'bookings' ? id : null;
+        targetHireRequestId = source == 'hire_requests' ? id : null;
+        break;
       }
-    } catch (e) {
-      debugPrint('>>> [ProviderDetailScreen._onReview] requests query note: $e');
-    }
-
-    // Check duplicate using the appropriate IDs + provider for business_id check
-    try {
-      final already = await _reviewRepo.hasReviewed(
-        customerId: user.uid,
-        jobId: targetJobId,
-        bookingId: targetBookingId,
-        providerId: widget.provider.uid,
-      );
-
-      if (already) {
+      if (targetJobId == null &&
+          targetBookingId == null &&
+          targetHireRequestId == null) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('You have already reviewed this service.')),
-          );
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text(
+                  'Reviews are available after a completed service that you have not reviewed yet.')));
         }
         return;
       }
-    } catch (e) {
-      debugPrint('>>> [ProviderDetailScreen._onReview] hasReviewed note: $e');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Could not verify review eligibility. Please retry.')));
+      }
+      return;
     }
 
     if (mounted) {
@@ -319,11 +381,13 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
             provider: widget.provider,
             jobId: targetJobId,
             bookingId: targetBookingId,
+            hireRequestId: targetHireRequestId,
           ),
         ),
       );
       if (res == true) {
         await _loadReviews();
+        await _loadTrust();
       }
     }
   }
@@ -348,6 +412,21 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, color: Colors.white),
                 onSelected: (val) {
+                  if (val == 'block') {
+                    _blockProvider(true);
+                    return;
+                  }
+                  if (val == 'unblock') {
+                    _blockProvider(false);
+                    return;
+                  }
+                  if (val == 'dispute') {
+                    showReportUserDialog(context,
+                        reportedUserId: widget.provider.uid,
+                        reportedUserName: widget.provider.name,
+                        dispute: true);
+                    return;
+                  }
                   if (val == 'report') {
                     showReportUserDialog(
                       context,
@@ -357,13 +436,25 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                   }
                 },
                 itemBuilder: (ctx) => [
+                  if (!_isSelf)
+                    const PopupMenuItem(
+                        value: 'block', child: Text('Block provider')),
+                  if (!_isSelf)
+                    const PopupMenuItem(
+                        value: 'unblock', child: Text('Unblock provider')),
+                  if (!_isSelf)
+                    const PopupMenuItem(
+                        value: 'dispute',
+                        child: Text('Open a service dispute')),
                   const PopupMenuItem(
                     value: 'report',
                     child: Row(
                       children: [
-                        Icon(Icons.shield_outlined, color: Colors.red, size: 20),
+                        Icon(Icons.shield_outlined,
+                            color: Colors.red, size: 20),
                         SizedBox(width: 8),
-                        Text('Report Provider', style: TextStyle(color: Colors.red)),
+                        Text('Report Provider',
+                            style: TextStyle(color: Colors.red)),
                       ],
                     ),
                   ),
@@ -409,7 +500,7 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                             size: 24,
                           ),
                         )
-                      else if (widget.provider.isVerifiedBadge)
+                      else if (_trust.identity == IdentityReviewState.verified)
                         const Padding(
                           padding: EdgeInsets.only(left: 6),
                           child: Icon(
@@ -425,9 +516,10 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                     children: [
                       Text(
                         widget.provider.category ?? 'Service Provider',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                              color: const Color(0xFF06B6D4),
-                            ),
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  color: const Color(0xFF06B6D4),
+                                ),
                       ),
                       const Spacer(),
                       // Real rating summary
@@ -435,24 +527,36 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                         const SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                          child: CircularProgressIndicator.adaptive(
+                              strokeWidth: 2),
                         ),
                       ] else if (_reviewCount > 0) ...[
                         const Icon(Icons.star, color: Colors.amber, size: 20),
                         const SizedBox(width: 4),
                         Text(
                           '$_avgRating',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 15),
                         ),
                         const SizedBox(width: 4),
                         Text(
                           '($_reviewCount ${_reviewCount == 1 ? 'review' : 'reviews'})',
-                          style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(153), fontSize: 13),
+                          style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withAlpha(153),
+                              fontSize: 13),
                         ),
                       ] else ...[
                         Text(
                           'No reviews yet',
-                          style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(120), fontSize: 13),
+                          style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withAlpha(120),
+                              fontSize: 13),
                         ),
                       ],
                     ],
@@ -471,21 +575,29 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                   ),
                   const SizedBox(height: 8),
                   StreamBuilder<Map<String, dynamic>>(
-                    stream: PresenceService().watchPresence(widget.provider.uid),
+                    stream:
+                        PresenceService().watchPresence(widget.provider.uid),
                     builder: (context, presenceSnap) {
                       final isOnline = presenceSnap.data?['is_online'] == true;
-                      final lastSeen = presenceSnap.data?['last_seen'] as DateTime?;
-                      final presenceText = UserModel.formatPresence(isOnline: isOnline, lastSeen: lastSeen);
-                      final isInactive = !isOnline && lastSeen != null && DateTime.now().difference(lastSeen).inDays >= 14;
+                      final lastSeen =
+                          presenceSnap.data?['last_seen'] as DateTime?;
+                      final presenceText = UserModel.formatPresence(
+                          isOnline: isOnline, lastSeen: lastSeen);
+                      final isInactive = !isOnline &&
+                          lastSeen != null &&
+                          DateTime.now().difference(lastSeen).inDays >= 14;
 
                       return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
                           color: isOnline
                               ? const Color(0xFF10B981).withAlpha(20)
                               : isInactive
                                   ? const Color(0xFFEF4444).withAlpha(20)
-                                  : Theme.of(context).colorScheme.surfaceContainerHighest,
+                                  : Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
                             color: isOnline
@@ -520,7 +632,10 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                     ? const Color(0xFF047857)
                                     : isInactive
                                         ? const Color(0xFFB91C1C)
-                                        : Theme.of(context).colorScheme.onSurface.withAlpha(180),
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .onSurface
+                                            .withAlpha(180),
                               ),
                             ),
                           ],
@@ -529,6 +644,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                     },
                   ),
                   const SizedBox(height: 20),
+                  ProviderTrustCard(trust: _trust),
+                  const SizedBox(height: 12),
                   _heading('About'),
                   Text(
                     widget.provider.bio ??
@@ -552,13 +669,24 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                       padding: const EdgeInsets.all(18),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Theme.of(context).colorScheme.outline.withAlpha(50)),
+                        border: Border.all(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .outline
+                                .withAlpha(50)),
                       ),
                       child: Text(
                         'No services listed yet',
-                        style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(140), fontSize: 14),
+                        style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withAlpha(140),
+                            fontSize: 14),
                       ),
                     )
                   else
@@ -574,7 +702,11 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                           decoration: BoxDecoration(
                             color: Theme.of(context).colorScheme.surface,
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Theme.of(context).colorScheme.outline.withAlpha(50)),
+                            border: Border.all(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outline
+                                    .withAlpha(50)),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -593,9 +725,11 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                   ),
                                   if (s.price != null)
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 3),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF06B6D4).withAlpha(30),
+                                        color: const Color(0xFF06B6D4)
+                                            .withAlpha(30),
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
@@ -607,11 +741,14 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                         ),
                                       ),
                                     )
-                                  else if (widget.provider.priceRange.isNotEmpty)
+                                  else if (widget
+                                      .provider.priceRange.isNotEmpty)
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 3),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF06B6D4).withAlpha(30),
+                                        color: const Color(0xFF06B6D4)
+                                            .withAlpha(30),
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
@@ -625,11 +762,18 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                     ),
                                 ],
                               ),
-                              if (s.description != null && s.description!.isNotEmpty) ...[
+                              if (s.description != null &&
+                                  s.description!.isNotEmpty) ...[
                                 const SizedBox(height: 6),
                                 Text(
                                   s.description!,
-                                  style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(220), fontSize: 13, height: 1.3),
+                                  style: TextStyle(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withAlpha(220),
+                                      fontSize: 13,
+                                      height: 1.3),
                                 ),
                               ],
                               const SizedBox(height: 8),
@@ -637,27 +781,49 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                 spacing: 12,
                                 runSpacing: 6,
                                 children: [
-                                  if (s.category != null && s.category!.isNotEmpty)
+                                  if (s.category != null &&
+                                      s.category!.isNotEmpty)
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(Icons.category_outlined, size: 14, color: Theme.of(context).colorScheme.onSurface.withAlpha(110)),
+                                        Icon(Icons.category_outlined,
+                                            size: 14,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurface
+                                                .withAlpha(110)),
                                         const SizedBox(width: 4),
                                         Text(
                                           s.category!,
-                                          style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withAlpha(153)),
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface
+                                                  .withAlpha(153)),
                                         ),
                                       ],
                                     ),
-                                  if (s.duration != null && s.duration!.isNotEmpty)
+                                  if (s.duration != null &&
+                                      s.duration!.isNotEmpty)
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(Icons.schedule, size: 14, color: Theme.of(context).colorScheme.onSurface.withAlpha(110)),
+                                        Icon(Icons.schedule,
+                                            size: 14,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurface
+                                                .withAlpha(110)),
                                         const SizedBox(width: 4),
                                         Text(
                                           s.duration!,
-                                          style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withAlpha(153)),
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface
+                                                  .withAlpha(153)),
                                         ),
                                       ],
                                     ),
@@ -669,15 +835,21 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                         height: 8,
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
-                                          color: s.isActive ? Colors.green : Colors.grey,
+                                          color: s.isActive
+                                              ? Colors.green
+                                              : Colors.grey,
                                         ),
                                       ),
                                       const SizedBox(width: 4),
                                       Text(
-                                        s.isActive ? 'Available' : 'Unavailable',
+                                        s.isActive
+                                            ? 'Available'
+                                            : 'Unavailable',
                                         style: TextStyle(
                                           fontSize: 12,
-                                          color: s.isActive ? Colors.green.shade700 : Colors.grey,
+                                          color: s.isActive
+                                              ? Colors.green.shade700
+                                              : Colors.grey,
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),
@@ -701,7 +873,9 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                   const SizedBox(height: 24),
 
                   // Reviews List Section
-                  _heading(_loadingReviews ? 'Customer Reviews' : 'Customer Reviews (${_reviews.length})'),
+                  _heading(_loadingReviews
+                      ? 'Customer Reviews'
+                      : 'Customer Reviews (${_reviews.length})'),
                   if (_loadingReviews)
                     const Center(
                       child: Padding(
@@ -715,13 +889,24 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                       padding: const EdgeInsets.all(20),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Theme.of(context).colorScheme.outline.withAlpha(50)),
+                        border: Border.all(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .outline
+                                .withAlpha(50)),
                       ),
                       child: Text(
                         'No reviews yet for this provider.',
-                        style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(140), fontSize: 14),
+                        style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withAlpha(140),
+                            fontSize: 14),
                       ),
                     )
                   else
@@ -741,33 +926,54 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                   child: SizedBox(
                                     width: 36,
                                     height: 36,
-                                    child: (rev.customerPhotoUrl != null && rev.customerPhotoUrl!.isNotEmpty)
+                                    child: (rev.customerPhotoUrl != null &&
+                                            rev.customerPhotoUrl!.isNotEmpty)
                                         ? Image.network(
                                             rev.customerPhotoUrl!,
                                             fit: BoxFit.cover,
-                                            errorBuilder: (_, __, ___) => Container(
-                                              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                                              child: const Icon(Icons.person, size: 20, color: Colors.grey),
+                                            errorBuilder: (_, __, ___) =>
+                                                Container(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .surfaceContainerHighest,
+                                              child: const Icon(Icons.person,
+                                                  size: 20, color: Colors.grey),
                                             ),
                                           )
                                         : Container(
-                                            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                                            child: const Icon(Icons.person, size: 20, color: Colors.grey),
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .surfaceContainerHighest,
+                                            child: const Icon(Icons.person,
+                                                size: 20, color: Colors.grey),
                                           ),
                                   ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         rev.customerName ?? 'Customer',
-                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 14),
                                       ),
                                       Text(
+                                          rev.completedJobVerified
+                                              ? 'Completed-job review'
+                                              : 'Job link unconfirmed',
+                                          style: const TextStyle(fontSize: 11)),
+                                      Text(
                                         '${rev.createdAt.day}/${rev.createdAt.month}/${rev.createdAt.year}',
-                                        style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withAlpha(110)),
+                                        style: TextStyle(
+                                            fontSize: 11,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurface
+                                                .withAlpha(110)),
                                       ),
                                     ],
                                   ),
@@ -775,7 +981,9 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                 Row(
                                   children: List.generate(5, (starIdx) {
                                     return Icon(
-                                      starIdx < rev.rating ? Icons.star : Icons.star_border,
+                                      starIdx < rev.rating
+                                          ? Icons.star
+                                          : Icons.star_border,
                                       color: Colors.amber,
                                       size: 16,
                                     );
@@ -783,11 +991,13 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                                 ),
                               ],
                             ),
-                            if (rev.comment != null && rev.comment!.isNotEmpty) ...[
+                            if (rev.comment != null &&
+                                rev.comment!.isNotEmpty) ...[
                               const SizedBox(height: 8),
                               Text(
                                 rev.comment!,
-                                style: const TextStyle(fontSize: 13, height: 1.4),
+                                style:
+                                    const TextStyle(fontSize: 13, height: 1.4),
                               ),
                             ],
                           ],
@@ -815,7 +1025,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                           height: 50,
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: Color(0xFF06B6D4), width: 1.5),
+                              side: const BorderSide(
+                                  color: Color(0xFF06B6D4), width: 1.5),
                               foregroundColor: const Color(0xFF06B6D4),
                             ),
                             icon: const Icon(Icons.request_quote_outlined),
@@ -930,7 +1141,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.add_photo_alternate_outlined, size: 36, color: Color(0xFF06B6D4)),
+              const Icon(Icons.add_photo_alternate_outlined,
+                  size: 36, color: Color(0xFF06B6D4)),
               const SizedBox(height: 8),
               const Text(
                 'No portfolio photos uploaded yet',
@@ -940,7 +1152,9 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
               Text(
                 'Showcase your recent projects and work to attract more clients.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 12),
               ElevatedButton.icon(
@@ -963,7 +1177,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF06B6D4),
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
               ),
             ],
@@ -1018,7 +1233,8 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
                 child: const Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.add_photo_alternate, color: Color(0xFF06B6D4), size: 28),
+                    Icon(Icons.add_photo_alternate,
+                        color: Color(0xFF06B6D4), size: 28),
                     SizedBox(height: 6),
                     Text(
                       'Add More',

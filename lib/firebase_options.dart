@@ -11,10 +11,7 @@ import 'package:flutter/foundation.dart'
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
-      throw UnsupportedError(
-        'DefaultFirebaseOptions have not been configured for web - '
-        'you can reconfigure this project by running `flutterfire configure`',
-      );
+      return web;
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
@@ -42,6 +39,16 @@ class DefaultFirebaseOptions {
         );
     }
   }
+
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyAYWuG-YenCiRNHUG_T40hqyLYhCCNGYTw',
+    authDomain: 'findipro-7fe13.firebaseapp.com',
+    projectId: 'findipro-7fe13',
+    storageBucket: 'findipro-7fe13.firebasestorage.app',
+    messagingSenderId: '456209894195',
+    appId: '1:456209894195:web:7ae2ab359c6f0530f24c46',
+    measurementId: 'G-R0470CFN28',
+  );
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyCniJX_rNqgRDIWuLD0tLs1anJYASQw3FM',

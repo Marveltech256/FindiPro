@@ -107,7 +107,6 @@ class SubscriptionRepository {
           'subscription_expires_at': expiresIso,
           'is_premium': plan.toLowerCase() == 'premium',
           'premium': plan.toLowerCase() == 'premium',
-          if (plan.toLowerCase() == 'verified') 'is_verified': true,
         };
 
         await _supabase.from('providers').update(profileSync).or('id.eq.$providerUuid,user_id.eq.$providerUuid,firebase_uid.eq.$providerId,uid.eq.$providerId');

@@ -90,7 +90,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
 
   Future<void> _handleVerify() async {
     final code = _currentCode;
-    if (code.length < 4) {
+    if (code.length != _codeLength) {
       setState(() => _errorMessage = 'Please enter the complete verification code.');
       return;
     }

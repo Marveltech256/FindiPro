@@ -3,59 +3,85 @@ import 'package:geolocator/geolocator.dart';
 import '../models/user_model.dart';
 
 class LocationService {
-  static Position? _cachedPosition;
-  static DateTime? _lastFetchedTime;
+  static final LocationService _instance = LocationService._();
+  factory LocationService() => _instance;
+  LocationService._()
+      : _platform = GeolocatorPlatform.instance,
+        _clock = DateTime.now;
+  LocationService.forTesting(
+      {required GeolocatorPlatform platform, DateTime Function()? clock})
+      : _platform = platform,
+        _clock = clock ?? DateTime.now;
+  final GeolocatorPlatform _platform;
+  final DateTime Function() _clock;
+  Position? _cachedPosition;
+  Future<Position?>? _pending;
+  bool _permissionRequested = false;
+  static const maxPositionAge = Duration(minutes: 5);
+  static const maxAccuracyMeters = 5000.0;
+  static bool usable(Position? p, {DateTime? now}) {
+    if (p == null) return false;
+    final age = (now ?? DateTime.now()).difference(p.timestamp);
+    return p.latitude.isFinite &&
+        p.longitude.isFinite &&
+        p.latitude.abs() <= 90 &&
+        p.longitude.abs() <= 180 &&
+        p.accuracy.isFinite &&
+        p.accuracy >= 0 &&
+        p.accuracy <= maxAccuracyMeters &&
+        !age.isNegative &&
+        age <= maxPositionAge;
+  }
 
-  Future<Position?> getCurrentLocation() async {
-    // Return cached location if fetched within the last 5 minutes
-    if (_cachedPosition != null &&
-        _lastFetchedTime != null &&
-        DateTime.now().difference(_lastFetchedTime!).inMinutes < 5) {
-      return _cachedPosition;
-    }
-
+  Future<Position?> getCurrentLocation(
+          {bool forceRefresh = false,
+          bool requestPermission = true,
+          bool promptAgain = false}) =>
+      _pending ??= _fetch(forceRefresh, requestPermission, promptAgain)
+          .whenComplete(() => _pending = null);
+  Future<Position?> _fetch(
+      bool forceRefresh, bool requestPermission, bool promptAgain) async {
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        return _cachedPosition ?? await Geolocator.getLastKnownPosition();
+      if (!await _platform.isLocationServiceEnabled()) {
+        _cachedPosition = null;
+        return null;
       }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
+      var permission = await _platform.checkPermission();
+      if (permission == LocationPermission.denied &&
+          requestPermission &&
+          (!_permissionRequested || promptAgain)) {
+        _permissionRequested = true;
+        permission = await _platform.requestPermission();
       }
-      if (permission == LocationPermission.deniedForever) {
-        _cachedPosition = await Geolocator.getLastKnownPosition();
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        _cachedPosition = null;
+        return null;
+      }
+      if (!forceRefresh && usable(_cachedPosition, now: _clock())) {
         return _cachedPosition;
       }
-      if (permission == LocationPermission.denied) return _cachedPosition;
-
-      // Try last known first as fast fallback
-      final lastKnown = await Geolocator.getLastKnownPosition();
-      if (lastKnown != null) {
-        _cachedPosition = lastKnown;
-      }
-
-      // Request fresh location with strict 3.5 second timeout
-      final fresh = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(milliseconds: 3500),
-        ),
-      ).timeout(
-        const Duration(milliseconds: 3500),
-        onTimeout: () => lastKnown ?? _cachedPosition!,
-      );
-
-      _cachedPosition = fresh;
-      _lastFetchedTime = DateTime.now();
-      return fresh;
-    } catch (_) {
+      Position? lastKnown;
       try {
-        _cachedPosition = await Geolocator.getLastKnownPosition();
-        return _cachedPosition;
+        lastKnown = await _platform.getLastKnownPosition();
+      } catch (_) {}
+      try {
+        final fresh = await _platform
+            .getCurrentPosition(
+                locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.medium,
+              timeLimit: Duration(seconds: 5),
+            ))
+            .timeout(const Duration(seconds: 5));
+        if (usable(fresh, now: _clock())) return _cachedPosition = fresh;
       } catch (_) {
-        return _cachedPosition;
+        /* Only recent, sufficiently accurate fallback fixes qualify. */
       }
-    }
+      if (usable(lastKnown, now: _clock())) return _cachedPosition = lastKnown;
+      if (usable(_cachedPosition, now: _clock())) return _cachedPosition;
+    } catch (_) {/* A permission/service failure cannot establish proximity. */}
+    _cachedPosition = null;
+    return null;
   }
 
   /// Calculates geographic distance in kilometers using the Haversine formula.
@@ -74,7 +100,9 @@ class LocationService {
             math.cos(_degreesToRadians(lat2)) *
             math.sin(dLon / 2) *
             math.sin(dLon / 2);
-    final double c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    final double c = 2 *
+        math.atan2(
+            math.sqrt(a.clamp(0.0, 1.0)), math.sqrt((1 - a).clamp(0.0, 1.0)));
     return earthRadiusKm * c;
   }
 
@@ -102,9 +130,24 @@ class LocationService {
   /// - Rating
   static List<UserModel> sortProvidersByDistance(
     List<UserModel> providers,
-    Position? userPosition,
-  ) {
+    Position? userPosition, {
+    List<String> approximateAreas = const [],
+  }) {
     final list = List<UserModel>.from(providers);
+    String normal(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+        .trim();
+    final hints =
+        approximateAreas.map(normal).where((s) => s.isNotEmpty).toSet();
+    int areaScore(UserModel p) {
+      final named =
+          [...p.serviceAreas, ...p.serviceRegions].map(normal).toSet();
+      final address = ' ${normal(p.location ?? '')} ';
+      return hints
+          .where((h) => named.contains(h) || address.contains(' $h '))
+          .length;
+    }
 
     int getTierScore(UserModel u) {
       if (u.effectivePlan == 'premium' || u.isPremiumBadge) return 2;
@@ -113,6 +156,12 @@ class LocationService {
     }
 
     list.sort((a, b) {
+      // Weak/IP locality is a ranking hint only, never a fabricated GPS fix or
+      // hard service-radius claim. All entries already passed country filtering.
+      if (userPosition == null && hints.isNotEmpty) {
+        final comparison = areaScore(b).compareTo(areaScore(a));
+        if (comparison != 0) return comparison;
+      }
       final tierA = getTierScore(a);
       final tierB = getTierScore(b);
 
@@ -123,8 +172,15 @@ class LocationService {
 
       // Within same plan tier:
       if (userPosition != null) {
-        final aHasCoord = a.latitude != null && a.longitude != null && (a.latitude != 0 || a.longitude != 0);
-        final bHasCoord = b.latitude != null && b.longitude != null && (b.latitude != 0 || b.longitude != 0);
+        bool coordinates(UserModel p) =>
+            p.latitude != null &&
+            p.longitude != null &&
+            p.latitude!.isFinite &&
+            p.longitude!.isFinite &&
+            p.latitude!.abs() <= 90 &&
+            p.longitude!.abs() <= 180;
+        final aHasCoord = coordinates(a);
+        final bHasCoord = coordinates(b);
 
         if (aHasCoord && bHasCoord) {
           final da = calculateDistanceKm(

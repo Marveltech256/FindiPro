@@ -1,4 +1,10 @@
-import 'dart:io';
+import '../../core/widgets/picked_file_image.dart';
+import '../../core/widgets/account_session_guard.dart';
+import '../../services/workflow_copy.dart';
+import '../../core/platform/platform_file.dart';
+import 'package:uuid/uuid.dart';
+import '../../core/config/country_config.dart';
+import '../../core/config/marketplace_capabilities.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -14,6 +20,7 @@ class QuotationMakerScreen extends StatefulWidget {
   final String? clientName;
   final String? conversationId;
   final String? bookingId;
+  final String? jobId;
 
   const QuotationMakerScreen({
     super.key,
@@ -22,6 +29,7 @@ class QuotationMakerScreen extends StatefulWidget {
     this.clientName,
     this.conversationId,
     this.bookingId,
+    this.jobId,
   });
 
   @override
@@ -30,11 +38,15 @@ class QuotationMakerScreen extends StatefulWidget {
 
 class _LineItemEntry {
   final TextEditingController descriptionController = TextEditingController();
-  final TextEditingController quantityController = TextEditingController(text: '1');
-  final TextEditingController unitPriceController = TextEditingController(text: '0');
+  final TextEditingController quantityController =
+      TextEditingController(text: '1');
+  final TextEditingController unitPriceController =
+      TextEditingController(text: '0');
 
+  String kind = 'service';
   double get quantity => double.tryParse(quantityController.text) ?? 1.0;
-  double get unitPrice => double.tryParse(unitPriceController.text.replaceAll(',', '')) ?? 0.0;
+  double get unitPrice =>
+      double.tryParse(unitPriceController.text.replaceAll(',', '')) ?? 0.0;
   double get total => quantity * unitPrice;
 
   void dispose() {
@@ -44,7 +56,10 @@ class _LineItemEntry {
   }
 }
 
-class _QuotationMakerScreenState extends State<QuotationMakerScreen> with SingleTickerProviderStateMixin {
+class _QuotationMakerScreenState extends State<QuotationMakerScreen>
+    with
+        SingleTickerProviderStateMixin,
+        AccountSessionGuard<QuotationMakerScreen> {
   late TabController _tabController;
   final _formKey = GlobalKey<FormState>();
   final _repo = QuotationRepository();
@@ -66,8 +81,10 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
   final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _notesController = TextEditingController(
-    text: 'Payment terms: 50% advance deposit upon acceptance, balance upon completion. Valid for 14 days.',
+    text:
+        'Payment terms: 50% advance deposit upon acceptance, balance upon completion. Valid for 14 days.',
   );
+  final _duration = TextEditingController();
   final _taxPercentController = TextEditingController(text: '0');
   final _discountController = TextEditingController(text: '0');
 
@@ -78,6 +95,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
   final List<_LineItemEntry> _lineItems = [];
   DateTime _validUntil = DateTime.now().add(const Duration(days: 14));
   bool _submitting = false;
+  final _creationCommand = const Uuid().v4();
+  final _sendCommand = const Uuid().v4();
   String _currency = 'UGX';
   UserModel? _providerUser;
 
@@ -94,6 +113,10 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
       _providerUser = await _userRepo.getUser(currentUid);
       if (_providerUser != null && mounted) {
         setState(() {
+          if (widget.existingQuotation == null) {
+            _currency =
+                CountryConfig.getCountry(_providerUser!.countryCode).currency;
+          }
           _companyNameController.text = _providerUser!.name;
           _companyPhoneController.text = _providerUser!.phone;
           _companyEmailController.text = _providerUser!.email;
@@ -110,6 +133,7 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
       _clientPhoneController.text = q.clientPhone ?? '';
       _clientAddressController.text = q.clientAddress ?? '';
       _currency = q.currency;
+      _duration.text = q.estimatedDurationMinutes?.toString() ?? '';
       if (q.validUntil != null) _validUntil = q.validUntil!;
       if (q.notes != null) _notesController.text = q.notes!;
 
@@ -117,15 +141,17 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
         for (final item in q.items) {
           final entry = _LineItemEntry();
           entry.descriptionController.text = item.description;
+          entry.kind = item.kind;
           entry.quantityController.text = item.quantity.toString();
-          entry.unitPriceController.text = item.unitPrice.toStringAsFixed(0);
+          entry.unitPriceController.text = item.unitPrice.toString();
           _lineItems.add(entry);
         }
       }
     } else {
       _clientNameController.text = widget.clientName ?? 'Valued Client';
       _titleController.text = 'Professional Service Quotation';
-      _descriptionController.text = 'Quotation for requested service and materials.';
+      _descriptionController.text =
+          'Quotation for requested service and materials.';
     }
 
     if (_lineItems.isEmpty) {
@@ -170,6 +196,7 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
   @override
   void dispose() {
     _tabController.dispose();
+    _duration.dispose();
     _companyNameController.dispose();
     _companyPhoneController.dispose();
     _companyEmailController.dispose();
@@ -192,7 +219,7 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
   Future<void> _pickImage(ImageSource source) async {
     final picked = await _picker.pickImage(source: source, imageQuality: 85);
     if (picked != null) {
-      setState(() => _uploadedFile = File(picked.path));
+      setState(() => _uploadedFile = fileFromPicker(picked));
     }
   }
 
@@ -216,7 +243,9 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
 
     if (isUploadMode && _uploadedFile == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select or photograph the quotation document.')),
+        const SnackBar(
+            content:
+                Text('Please select or photograph the quotation document.')),
       );
       return;
     }
@@ -228,6 +257,7 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
     try {
       final quotationId = widget.existingQuotation?.id ??
           (await _repo.requestQuotation(
+            requestId: _creationCommand,
             clientId: widget.clientId ?? 'unknown',
             clientName: _clientNameController.text.trim(),
             providerId: currentUid,
@@ -236,12 +266,18 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
             description: _descriptionController.text.trim(),
             conversationId: widget.conversationId,
             bookingId: widget.bookingId,
+            jobId: widget.jobId,
           ))
               .id;
 
       String? uploadedUrl;
       if (isUploadMode && _uploadedFile != null) {
-        uploadedUrl = await _repo.uploadQuotationDocument(_uploadedFile!, quotationId: quotationId);
+        uploadedUrl = await _repo.uploadQuotationDocument(_uploadedFile!,
+            quotationId: quotationId);
+        if (uploadedUrl == null) {
+          throw StateError(
+              'Document upload failed. Retry before sending this quotation.');
+        }
       }
 
       final List<QuotationItem> finalItems = isUploadMode
@@ -251,32 +287,39 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                     ? _descriptionController.text.trim()
                     : 'Full Service Package (As per attached document)',
                 quantity: 1,
-                unitPrice: double.tryParse(_directAmountController.text.replaceAll(',', '')) ?? 0.0,
+                unitPrice: double.tryParse(
+                        _directAmountController.text.replaceAll(',', '')) ??
+                    0.0,
               )
             ]
           : _lineItems
               .map((e) => QuotationItem(
                     description: e.descriptionController.text.trim(),
+                    kind: e.kind,
                     quantity: e.quantity,
                     unitPrice: e.unitPrice,
                   ))
               .toList();
 
       final double finalSubtotal = isUploadMode
-          ? (double.tryParse(_directAmountController.text.replaceAll(',', '')) ?? 0.0)
+          ? (double.tryParse(
+                  _directAmountController.text.replaceAll(',', '')) ??
+              0.0)
           : _subtotal;
 
       final double finalTotal = isUploadMode ? finalSubtotal : _grandTotal;
 
       await _repo.sendQuotation(
         quotationId: quotationId,
+        commandId: _sendCommand,
         providerId: currentUid,
         providerName: _companyNameController.text.trim(),
         providerPhone: _companyPhoneController.text.trim(),
         providerEmail: _companyEmailController.text.trim(),
         providerAddress: _companyAddressController.text.trim(),
         providerLogoUrl: _providerUser?.photoUrl,
-        clientId: widget.clientId ?? widget.existingQuotation?.clientId ?? 'unknown',
+        clientId:
+            widget.clientId ?? widget.existingQuotation?.clientId ?? 'unknown',
         clientName: _clientNameController.text.trim(),
         title: _titleController.text.trim(),
         description: _descriptionController.text.trim(),
@@ -290,6 +333,7 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
         attachmentUrl: uploadedUrl,
         isUploadedDocument: isUploadMode,
         validUntil: _validUntil,
+        estimatedDurationMinutes: int.tryParse(_duration.text),
         conversationId: widget.conversationId,
         bookingId: widget.bookingId,
       );
@@ -299,7 +343,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           backgroundColor: Color(0xFF10B981),
-          content: Text('Quotation dispatched to client successfully! Instant notification sent.'),
+          content: Text(
+              'Quotation dispatched to client successfully! Instant notification sent.'),
         ),
       );
 
@@ -315,20 +360,25 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildForSession(BuildContext context) {
     final theme = Theme.of(context);
-    final currencyFormatter = NumberFormat('#,###', 'en_US');
+    final currencyFormatter = NumberFormat.decimalPatternDigits(
+        locale: Intl.defaultLocale ?? 'en',
+        decimalDigits: {'UGX', 'RWF'}.contains(_currency) ? 0 : 2);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('In-App Invoice / Quotation Maker', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: const Text('In-App Invoice / Quotation Maker',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         bottom: TabBar(
           controller: _tabController,
           indicatorColor: const Color(0xFF06B6D4),
           labelColor: const Color(0xFF06B6D4),
           unselectedLabelColor: theme.colorScheme.onSurface.withAlpha(150),
           tabs: const [
-            Tab(icon: Icon(Icons.receipt_long), text: 'Create Standard Invoice'),
+            Tab(
+                icon: Icon(Icons.receipt_long),
+                text: 'Create Standard Invoice'),
             Tab(icon: Icon(Icons.upload_file), text: 'Upload Scanned Doc'),
           ],
         ),
@@ -351,7 +401,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
             color: theme.scaffoldBackgroundColor,
-            border: Border(top: BorderSide(color: theme.dividerColor.withAlpha(30))),
+            border: Border(
+                top: BorderSide(color: theme.dividerColor.withAlpha(30))),
           ),
           child: Row(
             children: [
@@ -360,12 +411,16 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Total Estimate', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const Text('Total Estimate',
+                        style: TextStyle(fontSize: 11, color: Colors.grey)),
                     Text(
                       _tabController.index == 0
                           ? '$_currency ${currencyFormatter.format(_grandTotal)}'
                           : '$_currency ${_directAmountController.text.isEmpty ? "0" : _directAmountController.text}',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0891B2)),
+                      style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0891B2)),
                     ),
                   ],
                 ),
@@ -374,11 +429,17 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF06B6D4),
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 icon: _submitting
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.send_rounded, size: 18),
                 label: Text(
                   _submitting ? 'Dispatching...' : 'Send to Client',
@@ -407,8 +468,11 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               children: [
                 TextFormField(
                   controller: _companyNameController,
-                  decoration: const InputDecoration(labelText: 'Company / Business Name *', prefixIcon: Icon(Icons.badge_outlined, size: 20)),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  decoration: InputDecoration(
+                      labelText: 'Company / Business Name *',
+                      prefixIcon: Icon(Icons.badge_outlined, size: 20)),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -416,14 +480,18 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                     Expanded(
                       child: TextFormField(
                         controller: _companyPhoneController,
-                        decoration: const InputDecoration(labelText: 'Business Phone', prefixIcon: Icon(Icons.phone_outlined, size: 20)),
+                        decoration: InputDecoration(
+                            labelText: 'Business Phone',
+                            prefixIcon: Icon(Icons.phone_outlined, size: 20)),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: TextFormField(
                         controller: _companyEmailController,
-                        decoration: const InputDecoration(labelText: 'Business Email', prefixIcon: Icon(Icons.email_outlined, size: 20)),
+                        decoration: InputDecoration(
+                            labelText: 'Business Email',
+                            prefixIcon: Icon(Icons.email_outlined, size: 20)),
                       ),
                     ),
                   ],
@@ -431,7 +499,9 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _companyAddressController,
-                  decoration: const InputDecoration(labelText: 'Business Address / City', prefixIcon: Icon(Icons.location_on_outlined, size: 20)),
+                  decoration: InputDecoration(
+                      labelText: 'Business Address / City',
+                      prefixIcon: Icon(Icons.location_on_outlined, size: 20)),
                 ),
               ],
             ),
@@ -446,13 +516,18 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               children: [
                 TextFormField(
                   controller: _clientNameController,
-                  decoration: const InputDecoration(labelText: 'Client Name *', prefixIcon: Icon(Icons.person, size: 20)),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  decoration: InputDecoration(
+                      labelText: 'Client Name *',
+                      prefixIcon: Icon(Icons.person, size: 20)),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _clientPhoneController,
-                  decoration: const InputDecoration(labelText: 'Client Phone', prefixIcon: Icon(Icons.phone, size: 20)),
+                  decoration: InputDecoration(
+                      labelText: 'Client Phone',
+                      prefixIcon: Icon(Icons.phone, size: 20)),
                 ),
               ],
             ),
@@ -467,14 +542,16 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               children: [
                 TextFormField(
                   controller: _titleController,
-                  decoration: const InputDecoration(labelText: 'Job Title / Service *'),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  decoration:
+                      InputDecoration(labelText: 'Job Title / Service *'),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
                   controller: _descriptionController,
                   maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'Scope Overview'),
+                  decoration: InputDecoration(labelText: 'Scope Overview'),
                 ),
               ],
             ),
@@ -487,7 +564,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
             icon: Icons.list_alt,
             action: TextButton.icon(
               icon: const Icon(Icons.add_circle_outline, size: 18),
-              label: const Text('Add Item', style: TextStyle(fontWeight: FontWeight.bold)),
+              label: const Text('Add Item',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
               onPressed: _addItemRow,
             ),
             child: Column(
@@ -507,7 +585,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
             icon: Icons.calculate_outlined,
             child: Column(
               children: [
-                _buildSummaryRow('Subtotal', '$_currency ${formatter.format(_subtotal)}'),
+                _buildSummaryRow(
+                    'Subtotal', '$_currency ${formatter.format(_subtotal)}'),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -519,18 +598,23 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                         controller: _taxPercentController,
                         keyboardType: TextInputType.number,
                         textAlign: TextAlign.end,
-                        decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                        decoration: InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6)),
                         onChanged: (_) => setState(() {}),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text('($_currency ${formatter.format(_taxAmount)})', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    Text('($_currency ${formatter.format(_taxAmount)})',
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.grey)),
                   ],
                 ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Text('Discount ($_currency)', style: const TextStyle(fontSize: 14)),
+                    Text('Discount ($_currency)',
+                        style: const TextStyle(fontSize: 14)),
                     const Spacer(),
                     SizedBox(
                       width: 100,
@@ -538,19 +622,37 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                         controller: _discountController,
                         keyboardType: TextInputType.number,
                         textAlign: TextAlign.end,
-                        decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6)),
+                        decoration: InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6)),
                         onChanged: (_) => setState(() {}),
                       ),
                     ),
                   ],
                 ),
                 const Divider(height: 24, thickness: 1.2),
-                _buildSummaryRow('Grand Total', '$_currency ${formatter.format(_grandTotal)}', isBold: true),
+                _buildSummaryRow('Grand Total',
+                    '$_currency ${formatter.format(_grandTotal)}',
+                    isBold: true),
               ],
             ),
           ),
           const SizedBox(height: 16),
 
+          if (MarketplaceCapabilities.workflows) ...[
+            TextFormField(
+                controller: _duration,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                    labelText:
+                        WorkflowCopy.text('Estimated duration (minutes)')),
+                validator: (v) => v != null &&
+                        v.isNotEmpty &&
+                        (int.tryParse(v) == null || int.parse(v) < 1)
+                    ? 'Enter a positive duration'
+                    : null),
+            const SizedBox(height: 12)
+          ],
           // Terms & Notes
           _buildCard(
             title: 'Terms & Payment Conditions',
@@ -558,7 +660,9 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
             child: TextFormField(
               controller: _notesController,
               maxLines: 3,
-              decoration: const InputDecoration(hintText: 'Enter warranty, payment terms, or validity notes...'),
+              decoration: InputDecoration(
+                  hintText:
+                      'Enter warranty, payment terms, or validity notes...'),
             ),
           ),
           const SizedBox(height: 40),
@@ -573,6 +677,18 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        DropdownButtonFormField<String>(
+            initialValue: item.kind,
+            decoration:
+                InputDecoration(labelText: WorkflowCopy.text('Cost type')),
+            items: [
+              DropdownMenuItem(value: 'labor', child: Text('Labor')),
+              DropdownMenuItem(value: 'materials', child: Text('Materials')),
+              DropdownMenuItem(value: 'service', child: Text('Service'))
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => item.kind = v);
+            }),
         Row(
           children: [
             Expanded(
@@ -581,14 +697,18 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                 decoration: InputDecoration(
                   labelText: 'Item ${index + 1} Description *',
                   hintText: 'e.g. Copper pipes, Labor fee...',
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 ),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter item description' : null,
+                validator: (v) => (v == null || v.trim().isEmpty)
+                    ? 'Enter item description'
+                    : null,
               ),
             ),
             if (_lineItems.length > 1)
               IconButton(
-                icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                icon: const Icon(Icons.delete_outline,
+                    color: Colors.redAccent, size: 20),
                 onPressed: () => _removeItemRow(index),
               ),
           ],
@@ -601,7 +721,10 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               child: TextFormField(
                 controller: item.quantityController,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Qty', contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+                decoration: InputDecoration(
+                    labelText: 'Qty',
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
               ),
             ),
             const SizedBox(width: 12),
@@ -609,15 +732,21 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               child: TextFormField(
                 controller: item.unitPriceController,
                 keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: 'Rate ($_currency)', contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+                decoration: InputDecoration(
+                    labelText: 'Rate ($_currency)',
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8)),
               ),
             ),
             const SizedBox(width: 12),
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                const Text('Total', style: TextStyle(fontSize: 10, color: Colors.grey)),
-                Text('$_currency ${formatter.format(item.total)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const Text('Total',
+                    style: TextStyle(fontSize: 10, color: Colors.grey)),
+                Text('$_currency ${formatter.format(item.total)}',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 13)),
               ],
             ),
           ],
@@ -662,7 +791,10 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               width: double.infinity,
               height: 220,
               decoration: BoxDecoration(
-                border: Border.all(color: const Color(0xFF06B6D4), style: BorderStyle.solid, width: 1.5),
+                border: Border.all(
+                    color: const Color(0xFF06B6D4),
+                    style: BorderStyle.solid,
+                    width: 1.5),
                 borderRadius: BorderRadius.circular(16),
                 color: theme.colorScheme.surface,
               ),
@@ -671,7 +803,10 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(15),
-                          child: Image.file(_uploadedFile!, width: double.infinity, height: double.infinity, fit: BoxFit.cover),
+                          child: PickedFileImage(_uploadedFile!,
+                              width: double.infinity,
+                              height: double.infinity,
+                              fit: BoxFit.cover),
                         ),
                         Positioned(
                           top: 10,
@@ -679,7 +814,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                           child: CircleAvatar(
                             backgroundColor: Colors.black54,
                             child: IconButton(
-                              icon: const Icon(Icons.edit, color: Colors.white, size: 18),
+                              icon: const Icon(Icons.edit,
+                                  color: Colors.white, size: 18),
                               onPressed: () => _showImageSourcePicker(),
                             ),
                           ),
@@ -689,11 +825,15 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
                   : const Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.cloud_upload_outlined, size: 56, color: Color(0xFF06B6D4)),
+                        Icon(Icons.cloud_upload_outlined,
+                            size: 56, color: Color(0xFF06B6D4)),
                         SizedBox(height: 12),
-                        Text('Tap to photograph or upload invoice', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                        Text('Tap to photograph or upload invoice',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 15)),
                         SizedBox(height: 4),
-                        Text('Supports Camera scan, JPG, PNG, PDF', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                        Text('Supports Camera scan, JPG, PNG, PDF',
+                            style: TextStyle(fontSize: 12, color: Colors.grey)),
                       ],
                     ),
             ),
@@ -707,10 +847,12 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               labelText: 'Total Quotation Amount ($_currency) *',
               hintText: 'e.g. 450,000',
               prefixIcon: const Icon(Icons.payments_outlined),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
             validator: (v) {
-              if (_tabController.index == 1 && (v == null || v.trim().isEmpty)) {
+              if (_tabController.index == 1 &&
+                  (v == null || v.trim().isEmpty)) {
                 return 'Please enter total amount';
               }
               return null;
@@ -723,7 +865,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
             controller: _titleController,
             decoration: InputDecoration(
               labelText: 'Quotation Title *',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
           const SizedBox(height: 16),
@@ -733,7 +876,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
             maxLines: 3,
             decoration: InputDecoration(
               labelText: 'Description / Scope Summary',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
         ],
@@ -744,7 +888,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
   void _showImageSourcePicker() {
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => SafeArea(
         child: Wrap(
           children: [
@@ -757,7 +902,8 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
               },
             ),
             ListTile(
-              leading: const Icon(Icons.photo_library, color: Color(0xFF06B6D4)),
+              leading:
+                  const Icon(Icons.photo_library, color: Color(0xFF06B6D4)),
               title: const Text('Choose from Gallery'),
               onTap: () {
                 Navigator.pop(ctx);
@@ -770,7 +916,11 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
     );
   }
 
-  Widget _buildCard({required String title, required IconData icon, required Widget child, Widget? action}) {
+  Widget _buildCard(
+      {required String title,
+      required IconData icon,
+      required Widget child,
+      Widget? action}) {
     final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(16),
@@ -793,7 +943,10 @@ class _QuotationMakerScreenState extends State<QuotationMakerScreen> with Single
             children: [
               Icon(icon, size: 20, color: const Color(0xFF06B6D4)),
               const SizedBox(width: 8),
-              Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14))),
+              Expanded(
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 14))),
               if (action != null) action,
             ],
           ),

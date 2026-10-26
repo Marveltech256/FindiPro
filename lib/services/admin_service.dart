@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/config/supabase_config.dart';
 import '../core/utils/uuid_utils.dart';
+import '../models/admin_provider_creation.dart';
 
 class AdminMetrics {
   final int totalUsers;
@@ -32,7 +34,31 @@ class AdminMetrics {
 }
 
 class AdminService {
-  SupabaseClient get _supabase => SupabaseConfig.client;
+  final SupabaseClient? _client;
+  AdminService({SupabaseClient? client}) : _client = client;
+  SupabaseClient get _supabase => _client ?? SupabaseConfig.client;
+
+  /// Uses a server-side administrator check without switching the auth session.
+  Future<AdminProviderCreation> createProvider({
+    required String commandId,
+    required Map<String, dynamic> details,
+    Future<String?> Function()? token,
+  }) async {
+    final jwt = await (token?.call() ??
+        FirebaseAuth.instance.currentUser?.getIdToken());
+    if (jwt == null || jwt.isEmpty) {
+      throw StateError('Please sign in as an administrator.');
+    }
+    final response = await _supabase.functions.invoke('admin-create-provider',
+        headers: {'Authorization': 'Bearer $jwt'},
+        body: {'command_id': commandId, ...details});
+    if (response.status != 200 ||
+        response.data is! Map ||
+        response.data['uid'] is! String) {
+      throw StateError('Provider creation could not be confirmed. Retry.');
+    }
+    return AdminProviderCreation.fromMap(response.data as Map);
+  }
 
   /// Fetches real-time dashboard metrics from Supabase database tables.
   Future<AdminMetrics> getDashboardMetrics() async {
@@ -56,9 +82,12 @@ class AdminService {
           final role = (row['role'] ?? 'customer').toString().toLowerCase();
           final verified = row['verified'] == true ||
               row['is_verified'] == true ||
-              (row['verification_status'] ?? '').toString().toLowerCase() == 'approved';
+              (row['verification_status'] ?? '').toString().toLowerCase() ==
+                  'approved';
           final plan = (row['plan'] ?? '').toString().toLowerCase();
-          final premium = plan == 'premium' || row['is_premium'] == true || row['premium'] == true;
+          final premium = plan == 'premium' ||
+              row['is_premium'] == true ||
+              row['premium'] == true;
 
           if (role == 'admin') {
             totalAdmins++;
@@ -72,7 +101,8 @@ class AdminService {
         }
       }
     } catch (e) {
-      debugPrint('>>> [AdminService.getDashboardMetrics] profiles query note: $e');
+      debugPrint(
+          '>>> [AdminService.getDashboardMetrics] profiles query note: $e');
     }
 
     try {
@@ -82,7 +112,8 @@ class AdminService {
           .eq('status', 'pending');
       pendingVerifications = verifRes.length;
     } catch (e) {
-      debugPrint('>>> [AdminService.getDashboardMetrics] verification_requests note: $e');
+      debugPrint(
+          '>>> [AdminService.getDashboardMetrics] verification_requests note: $e');
     }
 
     try {
@@ -107,7 +138,8 @@ class AdminService {
       final reviewsRes = await _supabase.from('reviews').select('id');
       totalReviews = reviewsRes.length;
     } catch (e) {
-      debugPrint('>>> [AdminService.getDashboardMetrics] reviews query note: $e');
+      debugPrint(
+          '>>> [AdminService.getDashboardMetrics] reviews query note: $e');
     }
 
     try {
@@ -117,7 +149,8 @@ class AdminService {
           .eq('status', 'active');
       activeSubscriptions = subRes.length;
     } catch (e) {
-      debugPrint('>>> [AdminService.getDashboardMetrics] provider_subscriptions note: $e');
+      debugPrint(
+          '>>> [AdminService.getDashboardMetrics] provider_subscriptions note: $e');
     }
 
     return AdminMetrics(
@@ -137,22 +170,19 @@ class AdminService {
 
   /// Approves a provider.
   Future<void> approveProvider(String uid) async {
-    final uuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    final uuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
 
     try {
-      await _supabase
-          .from('providers')
-          .update({'is_approved': true})
-          .or('id.eq.$uuid,user_id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
+      await _supabase.from('providers').update({'is_approved': true}).or(
+          'id.eq.$uuid,user_id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
     } catch (e) {
       debugPrint('>>> [AdminService.approveProvider] providers note: $e');
     }
 
     try {
-      await _supabase
-          .from('profiles')
-          .update({'is_approved': true})
-          .or('id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
+      await _supabase.from('profiles').update({'is_approved': true}).or(
+          'id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
     } catch (e) {
       debugPrint('>>> [AdminService.approveProvider] profiles note: $e');
       throw Exception('Failed to approve provider.');
@@ -161,14 +191,13 @@ class AdminService {
 
   /// Blocks or unblocks a user in profiles and providers tables.
   Future<void> blockUser(String uid, bool blocked) async {
-    final uuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    final uuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
     bool updated = false;
 
     try {
-      await _supabase
-          .from('profiles')
-          .update({'is_blocked': blocked})
-          .or('id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
+      await _supabase.from('profiles').update({'is_blocked': blocked}).or(
+          'id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
       updated = true;
     } catch (e) {
       debugPrint('>>> [AdminService.blockUser] profiles note: $e');
@@ -193,23 +222,37 @@ class AdminService {
     }
   }
 
-  /// Resolves a user report.
-  Future<void> resolveReport(String id, String status) async {
-    try {
-      await _supabase
-          .from('reports')
-          .update({
-            'status': status,
-            'resolved_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .eq('id', id);
-    } catch (e) {
-      debugPrint('>>> [AdminService.resolveReport] error: $e');
-      throw Exception('Failed to resolve report.');
+  /// Compare the previous state to avoid overwriting another moderator's decision.
+  Future<void> resolveReport(String id, String status,
+      {String expectedStatus = 'pending', String? actionTaken}) async {
+    if (!['pending', 'investigating'].contains(expectedStatus) ||
+        !['investigating', 'resolved', 'dismissed'].contains(status) ||
+        status == expectedStatus ||
+        ((actionTaken?.trim().length ?? 0) < 10 ||
+            (actionTaken?.length ?? 0) > 5000)) {
+      throw ArgumentError(
+          'Select a permitted action and provide review notes.');
+    }
+    final rows = await _supabase
+        .from('reports')
+        .update({
+          'status': status,
+          'action_taken': actionTaken!.trim(),
+          'resolved_at': ['resolved', 'dismissed'].contains(status)
+              ? DateTime.now().toUtc().toIso8601String()
+              : null,
+        })
+        .eq('id', id)
+        .eq('status', expectedStatus)
+        .select('id');
+    if (rows.length != 1) {
+      throw StateError(
+          'Report changed or access was denied. Refresh and retry.');
     }
   }
 
-  /// Assigns or updates a provider's plan, verification status, and badges directly from the Admin Dashboard.
+  /// Updates plan benefits only. Legacy identity parameters remain for caller compatibility.
+  /// Identity decisions are made through document review, independently of plans.
   Future<void> updateProviderPlanAndBadge({
     required String uid,
     required String plan, // 'basic', 'verified', 'premium'
@@ -217,17 +260,18 @@ class AdminService {
     required bool isPremium,
     String? verificationStatus, // 'approved', 'pending', 'rejected', 'none'
   }) async {
-    final uuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    final uuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
     final normalizedPlan = plan.toLowerCase().trim();
-    final vStatus = verificationStatus ?? (isVerified ? 'approved' : 'none');
+    // Identity approval is exclusively managed through Verification Requests.
+    if (!['basic', 'verified', 'premium'].contains(normalizedPlan)) {
+      throw ArgumentError('Unknown plan.');
+    }
 
     final profileUpdates = {
       'plan': normalizedPlan,
-      'verified': isVerified,
-      'is_verified': isVerified,
       'premium': isPremium,
       'is_premium': isPremium,
-      'verification_status': vStatus,
       'subscription_status': 'active',
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
@@ -238,17 +282,14 @@ class AdminService {
           .update(profileUpdates)
           .or('id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
     } catch (e) {
-      debugPrint('>>> [AdminService.updateProviderPlanAndBadge] profiles update error: $e');
+      throw StateError('Unable to update provider plan.');
     }
 
     try {
       final providerUpdates = {
         'plan': normalizedPlan,
-        'verified': isVerified,
-        'is_verified': isVerified,
         'premium': isPremium,
         'is_premium': isPremium,
-        'verification_status': vStatus,
         'subscription_status': 'active',
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
@@ -257,7 +298,8 @@ class AdminService {
           .update(providerUpdates)
           .or('id.eq.$uuid,user_id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid');
     } catch (e) {
-      debugPrint('>>> [AdminService.updateProviderPlanAndBadge] providers update error: $e');
+      throw StateError(
+          'Provider plan synchronization failed. Refresh before retrying.');
     }
   }
 }

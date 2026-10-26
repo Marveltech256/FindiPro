@@ -33,6 +33,16 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Local deployment caches and server credentials
+/.firebase/
+/supabase/.temp/
+.env
+.env.*
+!.env.example
+!.env.*.example
+*firebase-adminsdk*.json
+serviceAccountKey.json
+
 # Symbolication related
 app.*.symbols
 

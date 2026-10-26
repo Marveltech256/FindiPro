@@ -67,7 +67,7 @@ class PaymentResult {
   bool get isSuccessful => status == PaymentResultStatus.success;
 }
 
-/// Real Subscription Payment Service for FindiPro (Phase 4).
+/// Subscription payment entrypoint. Paid processing requires a server gateway.
 /// Orchestrates regional payment methods (MTN MoMo, Airtel Money, Cards),
 /// conducts backend transaction verification, and updates Supabase subscriptions.
 class SubscriptionPaymentService {
@@ -187,8 +187,20 @@ class SubscriptionPaymentService {
         }
       }
 
+      // Paid checkout must not create records or notifications until a real
+      // server-side payment integration has been configured and verified.
+      if (!_hasPaymentGateway) {
+        return PaymentResult(
+          status: PaymentResultStatus.notAvailable,
+          plan: normPlan,
+          billingPeriod: normBilling,
+          amount: amount,
+          currency: currency,
+          errorMessage: 'Paid checkout is not available yet. No payment was taken and your plan was not changed.',
+        );
+      }
+
       // 5. Backend Gateway Verification Step
-      // Verify transaction integrity and simulate secure gateway response
       final bool gatewayVerified = await _verifyWithBackendGateway(
         transactionReference: transactionRef,
         amount: amount,
@@ -355,14 +367,9 @@ class SubscriptionPaymentService {
     required String providerId,
     required PaymentMethodType paymentMethod,
   }) async {
-    // In production, this verifies with Flutterwave/Paystack/Stripe Webhook/Edge Function.
-    // Ensure amount > 0 and transaction parameters are valid.
-    if (amount <= 0 || transactionReference.isEmpty || providerId.isEmpty) {
-      return false;
-    }
-
-    // Network timeout / verification simulation
-    await Future.delayed(const Duration(milliseconds: 300));
-    return true;
+    // Never substitute client validation or a delay for payment verification.
+    return false;
   }
+
+  bool get _hasPaymentGateway => false;
 }

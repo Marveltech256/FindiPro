@@ -1,13 +1,15 @@
 name: findipro
 description: "FindiPro - Find trusted service providers near you (plumbers, mechanics, electricians, and more)."
 publish_to: 'none'
-version: 1.0.2+20
+version: 1.0.8+26
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   cupertino_icons: ^1.0.6
   geolocator: ^14.0.2 
@@ -29,7 +31,7 @@ dependencies:
   # UI helpers
   google_fonts: ^6.2.1
   cached_network_image: ^3.3.1
-  intl: ^0.19.0
+  intl: ^0.20.2
   http: ^1.2.0
   url_launcher: ^6.3.0
   shared_preferences: ^2.2.3

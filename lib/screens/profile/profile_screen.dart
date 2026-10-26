@@ -12,6 +12,7 @@ import '../auth/register_provider_screen.dart';
 import '../saved_screen.dart';
 import '../my_requests_screen.dart';
 import '../admin/admin_dashboard_screen.dart';
+import '../admin/admin_add_provider_screen.dart';
 import '../client/client_dashboard_screen.dart';
 import '../notifications/notifications_screen.dart';
 import '../provider/provider_dashboard_screen.dart';
@@ -507,6 +508,16 @@ class _LoggedInProfile extends StatelessWidget {
               ),
               const SizedBox(height: 28),
               if (user.isAdmin) ...[
+                _tile(
+                  context,
+                  Icons.person_add_alt_1,
+                  'Add Service Provider',
+                  () async {
+                    await Navigator.push<bool>(context, MaterialPageRoute(
+                        builder: (_) => const AdminAddProviderScreen()));
+                    onRefresh();
+                  },
+                ),
                 _tile(
                   context,
                   Icons.admin_panel_settings,

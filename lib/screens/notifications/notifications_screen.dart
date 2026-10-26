@@ -1,3 +1,6 @@
+import '../../core/config/marketplace_capabilities.dart';
+import '../work/work_management_screen.dart';
+import '../quotation/quotation_detail_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../models/notification_model.dart';
@@ -79,7 +82,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<void> _handleNotificationTap(NotificationModel notification) async {
     // Mark as read
     if (!notification.isRead) {
-      await _notifRepo.markAsRead(notification.id);
+      try {
+        await _notifRepo.markAsRead(notification.id);
+      } catch (_) {
+        /* Opening a record does not depend on persisting its read state. */
+      }
     }
 
     if (!mounted) return;
@@ -88,6 +95,26 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final type = notification.type.toLowerCase();
     final uid = FirebaseAuth.instance.currentUser?.uid;
 
+    if (type.startsWith('quotation')) {
+      final id = data['quotation_id']?.toString();
+      if (id != null && id.isNotEmpty) {
+        await Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => QuotationDetailScreen(quotationId: id)));
+      }
+      return;
+    }
+    if (MarketplaceCapabilities.workflows &&
+        (type == 'work_update' || type.startsWith('hire_')) &&
+        data['job_id'] != null) {
+      await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) =>
+                  WorkDetailScreen(jobId: data['job_id'].toString())));
+      return;
+    }
     if (type == 'message' && uid != null) {
       final senderId = (data['sender_id'] ?? '').toString();
       final receiverId = (data['receiver_id'] ?? '').toString();
@@ -183,7 +210,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       body: StreamBuilder<List<NotificationModel>>(
         stream: _notifRepo.getNotificationsStream(uid),
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              !snapshot.hasData) {
             return const Center(child: CircularProgressIndicator.adaptive());
           }
 
@@ -196,7 +224,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             return const EmptyState(
               icon: Icons.notifications_off_outlined,
               title: 'No Notifications Yet',
-              subtitle: 'When you receive updates about requests, messages, or reviews, they will appear here.',
+              subtitle:
+                  'When you receive updates about requests, messages, or reviews, they will appear here.',
             );
           }
 
@@ -212,9 +241,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               return InkWell(
                 onTap: () => _handleNotificationTap(n),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                   decoration: BoxDecoration(
-                    color: isUnread ? const Color(0xFF06B6D4).withAlpha(15) : Colors.transparent,
+                    color: isUnread
+                        ? const Color(0xFF06B6D4).withAlpha(15)
+                        : Colors.transparent,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
@@ -223,7 +255,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       CircleAvatar(
                         radius: 20,
                         backgroundColor: iconColor.withAlpha(25),
-                        child: Icon(_getNotificationIcon(n.type), color: iconColor, size: 20),
+                        child: Icon(_getNotificationIcon(n.type),
+                            color: iconColor, size: 20),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -235,9 +268,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    n.title,
+                                    n.displayTitle,
                                     style: TextStyle(
-                                      fontWeight: isUnread ? FontWeight.w800 : FontWeight.w600,
+                                      fontWeight: isUnread
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
                                       fontSize: 15,
                                     ),
                                   ),
@@ -246,15 +281,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                   _formatRelativeTime(n.createdAt),
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: isUnread ? const Color(0xFF06B6D4) : Theme.of(context).colorScheme.onSurfaceVariant,
-                                    fontWeight: isUnread ? FontWeight.w700 : FontWeight.normal,
+                                    color: isUnread
+                                        ? const Color(0xFF06B6D4)
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                    fontWeight: isUnread
+                                        ? FontWeight.w700
+                                        : FontWeight.normal,
                                   ),
                                 ),
                               ],
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              n.body,
+                              n.displayBody,
                               style: TextStyle(
                                 fontSize: 13,
                                 height: 1.3,
@@ -288,4 +329,3 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 }
-

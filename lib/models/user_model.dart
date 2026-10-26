@@ -7,6 +7,10 @@ class UserModel {
   final String? photoUrl;
   final double? latitude;
   final double? longitude;
+  final String? countryCode;
+  final double? serviceRadiusKm;
+  final List<String> serviceAreas;
+  final List<String> serviceRegions;
   final bool emailVerified;
   final String? category;
   final String? location;
@@ -28,11 +32,13 @@ class UserModel {
 
   // Phase 34: Subscription & Monetization fields
   final String plan; // 'basic', 'verified', 'premium'
-  final String subscriptionStatus; // 'active', 'pending', 'expired', 'cancelled'
+  final String
+      subscriptionStatus; // 'active', 'pending', 'expired', 'cancelled'
   final String? subscriptionRegion; // 'Africa', 'Europe', 'USA'
   final String? subscriptionCurrency; // 'UGX', 'EUR', 'USD'
   final DateTime? subscriptionExpiresAt;
-  final String? verificationStatus; // 'pending', 'approved', 'rejected', 'suspended'
+  final String?
+      verificationStatus; // 'pending', 'approved', 'rejected', 'suspended'
 
   // Presence & Online Status fields
   final bool isOnline;
@@ -47,6 +53,10 @@ class UserModel {
     this.photoUrl,
     this.latitude,
     this.longitude,
+    this.countryCode,
+    this.serviceRadiusKm,
+    this.serviceAreas = const [],
+    this.serviceRegions = const [],
     this.emailVerified = false,
     this.category,
     this.location,
@@ -84,6 +94,10 @@ class UserModel {
     String? photoUrl,
     double? latitude,
     double? longitude,
+    String? countryCode,
+    double? serviceRadiusKm,
+    List<String>? serviceAreas,
+    List<String>? serviceRegions,
     bool? emailVerified,
     String? category,
     String? location,
@@ -120,6 +134,10 @@ class UserModel {
       photoUrl: photoUrl ?? this.photoUrl,
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
+      countryCode: countryCode ?? this.countryCode,
+      serviceRadiusKm: serviceRadiusKm ?? this.serviceRadiusKm,
+      serviceAreas: serviceAreas ?? this.serviceAreas,
+      serviceRegions: serviceRegions ?? this.serviceRegions,
       emailVerified: emailVerified ?? this.emailVerified,
       category: category ?? this.category,
       location: location ?? this.location,
@@ -142,7 +160,8 @@ class UserModel {
       subscriptionStatus: subscriptionStatus ?? this.subscriptionStatus,
       subscriptionRegion: subscriptionRegion ?? this.subscriptionRegion,
       subscriptionCurrency: subscriptionCurrency ?? this.subscriptionCurrency,
-      subscriptionExpiresAt: subscriptionExpiresAt ?? this.subscriptionExpiresAt,
+      subscriptionExpiresAt:
+          subscriptionExpiresAt ?? this.subscriptionExpiresAt,
       verificationStatus: verificationStatus ?? this.verificationStatus,
       isOnline: isOnline ?? this.isOnline,
       lastSeen: lastSeen ?? this.lastSeen,
@@ -153,7 +172,8 @@ class UserModel {
   bool get isCustomer => role == 'customer' || role == 'client';
 
   /// Human-friendly last seen display matching WhatsApp style.
-  String get lastSeenFormatted => formatPresence(isOnline: isOnline, lastSeen: lastSeen);
+  String get lastSeenFormatted =>
+      formatPresence(isOnline: isOnline, lastSeen: lastSeen);
 
   /// Static formatter for presence info (WhatsApp style).
   static String formatPresence({required bool isOnline, DateTime? lastSeen}) {
@@ -163,7 +183,8 @@ class UserModel {
     final now = DateTime.now();
     final local = lastSeen.toLocal();
 
-    final hour12 = local.hour == 0 ? 12 : (local.hour > 12 ? local.hour - 12 : local.hour);
+    final hour12 =
+        local.hour == 0 ? 12 : (local.hour > 12 ? local.hour - 12 : local.hour);
     final minuteStr = local.minute.toString().padLeft(2, '0');
     final period = local.hour >= 12 ? 'PM' : 'AM';
     final timeStr = '$hour12:$minuteStr $period';
@@ -177,7 +198,20 @@ class UserModel {
     } else if (diffDays == 1) {
       return 'last seen yesterday at $timeStr';
     } else if (local.year == now.year) {
-      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const months = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec'
+      ];
       final monthName = months[local.month - 1];
       return 'last seen ${local.day} $monthName at $timeStr';
     } else {
@@ -191,7 +225,8 @@ class UserModel {
   /// Whether provider's paid plan is currently active and not expired.
   bool get isSubscriptionActive {
     if (isLaunchPromotionActive && isProvider) return true;
-    if (subscriptionExpiresAt != null && subscriptionExpiresAt!.isBefore(DateTime.now())) {
+    if (subscriptionExpiresAt != null &&
+        subscriptionExpiresAt!.isBefore(DateTime.now())) {
       return false;
     }
     return subscriptionStatus.toLowerCase() == 'active';
@@ -210,8 +245,9 @@ class UserModel {
   /// Whether the provider qualifies for the blue Verified badge.
   bool get isVerifiedBadge {
     if (!isProvider) return false;
-    final isApprovedVerif = (verificationStatus ?? '').toLowerCase() == 'approved' || verified;
-    return isApprovedVerif;
+    if(isBlocked) return false;
+    // Explicit review state overrides stale booleans; payment is not identity.
+    return verificationStatus?.trim().toLowerCase()=='approved';
   }
 
   /// Whether the provider qualifies for the golden Premium badge.
@@ -222,15 +258,24 @@ class UserModel {
   }
 
   factory UserModel.fromMap(Map<String, dynamic> map, [String? fallbackUid]) {
-    final uid = (map['uid'] ?? map['firebase_uid'] ?? map['id'] ?? fallbackUid ?? '').toString();
-    final rawRole = (map['role'] ?? map['user_role'] ?? map['type'] ?? '').toString().toLowerCase().trim();
+    final uid =
+        (map['uid'] ?? map['firebase_uid'] ?? map['id'] ?? fallbackUid ?? '')
+            .toString();
+    final rawRole = (map['role'] ?? map['user_role'] ?? map['type'] ?? '')
+        .toString()
+        .toLowerCase()
+        .trim();
 
     final String parsedRole;
-    if (rawRole == 'provider' || rawRole == 'service_provider' || rawRole == 'technician') {
+    if (rawRole == 'provider' ||
+        rawRole == 'service_provider' ||
+        rawRole == 'technician') {
       parsedRole = rawRole == 'technician' ? 'technician' : 'provider';
     } else if (rawRole == 'admin') {
       parsedRole = 'admin';
-    } else if (rawRole == 'customer' || rawRole == 'client' || rawRole == 'user') {
+    } else if (rawRole == 'customer' ||
+        rawRole == 'client' ||
+        rawRole == 'user') {
       parsedRole = 'customer';
     } else if (rawRole.isNotEmpty) {
       parsedRole = rawRole;
@@ -245,10 +290,19 @@ class UserModel {
       return null;
     }
 
-    final parsedPlan = (map['plan'] ?? (map['premium'] == true || map['is_premium'] == true ? 'premium' : (map['verified'] == true || map['is_verified'] == true ? 'verified' : 'basic'))).toString().toLowerCase();
+    final parsedPlan = (map['plan'] ??
+            (map['premium'] == true || map['is_premium'] == true
+                ? 'premium'
+                : (map['verified'] == true || map['is_verified'] == true
+                    ? 'verified'
+                    : 'basic')))
+        .toString()
+        .toLowerCase();
 
     final rawEmail = (map['email'] ?? '').toString();
-    final bool isAdminFlag = map['isAdmin'] == true || map['is_admin'] == true || parsedRole == 'admin';
+    final bool isAdminFlag = map['isAdmin'] == true ||
+        map['is_admin'] == true ||
+        parsedRole == 'admin';
 
     String formatNameFromEmail(String emailStr) {
       if (emailStr.isEmpty || !emailStr.contains('@')) return '';
@@ -257,7 +311,9 @@ class UserModel {
       return prefix
           .split(RegExp(r'[._-]'))
           .where((part) => part.isNotEmpty)
-          .map((part) => part[0].toUpperCase() + (part.length > 1 ? part.substring(1) : ''))
+          .map((part) =>
+              part[0].toUpperCase() +
+              (part.length > 1 ? part.substring(1) : ''))
           .join(' ');
     }
 
@@ -278,7 +334,9 @@ class UserModel {
       for (final c in candidates) {
         if (c != null) {
           final s = c.toString().trim();
-          if (s.isNotEmpty && s.toLowerCase() != 'findipro user' && s.toLowerCase() != 'user') {
+          if (s.isNotEmpty &&
+              s.toLowerCase() != 'findipro user' &&
+              s.toLowerCase() != 'user') {
             return s;
           }
         }
@@ -297,20 +355,39 @@ class UserModel {
       email: rawEmail,
       phone: (map['phone'] ?? '').toString(),
       role: parsedRole,
-      photoUrl: _stringOrNull(map['photoUrl'] ?? map['photo_url'] ?? map['avatar_url']),
+      photoUrl: _stringOrNull(
+          map['photoUrl'] ?? map['photo_url'] ?? map['avatar_url']),
       latitude: (map['latitude'] as num?)?.toDouble(),
       longitude: (map['longitude'] as num?)?.toDouble(),
-      emailVerified: map['emailVerified'] == true || map['email_verified'] == true,
+      countryCode: (_stringOrNull(map['service_country']) ??
+              _stringOrNull(map['country_code']) ??
+              _stringOrNull(map['countryCode']))
+          ?.trim()
+          .toUpperCase(),
+      serviceRadiusKm:
+          num.tryParse((map['service_radius_km'] ?? '').toString())?.toDouble(),
+      serviceAreas: (map['service_cities'] as List? ?? const [])
+          .map((v) => v.toString())
+          .toList(),
+      serviceRegions: (map['service_regions'] as List? ?? const [])
+          .map((v) => v.toString())
+          .toList(),
+      emailVerified:
+          map['emailVerified'] == true || map['email_verified'] == true,
       category: _stringOrNull(map['category'] ?? map['category_name']),
       location: _stringOrNull(map['location'] ?? map['address']),
       isApproved: map['isApproved'] != false && map['is_approved'] != false,
       about: _stringOrNull(map['about'] ?? map['description']),
       bio: _stringOrNull(map['bio']),
       skills: List<String>.from(map['skills'] ?? const []),
-      yearsExperience: (map['yearsExperience'] ?? map['years_experience'] as num?)?.toInt() ?? 0,
+      yearsExperience:
+          (map['yearsExperience'] ?? map['years_experience'] as num?)
+                  ?.toInt() ??
+              0,
       available: map['available'] != false && map['is_available'] != false,
       rating: (map['rating'] as num?)?.toDouble() ?? 0,
-      reviewCount: (map['reviewCount'] ?? map['review_count'] as num?)?.toInt() ?? 0,
+      reviewCount:
+          (map['reviewCount'] ?? map['review_count'] as num?)?.toInt() ?? 0,
       priceRange: (map['priceRange'] ?? map['price_range'] ?? '').toString(),
       businessName: _stringOrNull(map['businessName'] ?? map['business_name']),
       images: () {
@@ -325,16 +402,26 @@ class UserModel {
               .toList();
         }
         return <String>[];
-      }(),      verified: map['verified'] == true || map['is_verified'] == true,
+      }(),
+      verified: map['verified'] == true || map['is_verified'] == true,
       premium: map['premium'] == true || map['is_premium'] == true,
       isBlocked: map['isBlocked'] == true || map['is_blocked'] == true,
-      isAdmin: map['isAdmin'] == true || map['is_admin'] == true || parsedRole == 'admin',
+      isAdmin: map['isAdmin'] == true ||
+          map['is_admin'] == true ||
+          parsedRole == 'admin',
       plan: parsedPlan,
-      subscriptionStatus: (map['subscription_status'] ?? map['subscriptionStatus'] ?? 'active').toString().toLowerCase(),
-      subscriptionRegion: _stringOrNull(map['subscription_region'] ?? map['subscriptionRegion']),
-      subscriptionCurrency: _stringOrNull(map['subscription_currency'] ?? map['subscriptionCurrency']),
-      subscriptionExpiresAt: parseNullableDate(map['subscription_expires_at'] ?? map['subscriptionExpiresAt']),
-      verificationStatus: _stringOrNull(map['verification_status'] ?? map['verificationStatus']),
+      subscriptionStatus:
+          (map['subscription_status'] ?? map['subscriptionStatus'] ?? 'active')
+              .toString()
+              .toLowerCase(),
+      subscriptionRegion: _stringOrNull(
+          map['subscription_region'] ?? map['subscriptionRegion']),
+      subscriptionCurrency: _stringOrNull(
+          map['subscription_currency'] ?? map['subscriptionCurrency']),
+      subscriptionExpiresAt: parseNullableDate(
+          map['subscription_expires_at'] ?? map['subscriptionExpiresAt']),
+      verificationStatus: _stringOrNull(
+          map['verification_status'] ?? map['verificationStatus']),
       isOnline: map['isOnline'] == true || map['is_online'] == true,
       lastSeen: parseNullableDate(map['lastSeen'] ?? map['last_seen']),
     );
@@ -343,6 +430,10 @@ class UserModel {
   Map<String, dynamic> toMap() => {
         'uid': uid,
         'firebase_uid': uid,
+        if (countryCode != null) 'country_code': countryCode,
+        if (serviceRadiusKm != null) 'service_radius_km': serviceRadiusKm,
+        'service_cities': serviceAreas,
+        'service_regions': serviceRegions,
         'name': name,
         'display_name': name,
         'full_name': name,
@@ -385,10 +476,15 @@ class UserModel {
         'is_admin': isAdmin,
         'plan': plan,
         'subscription_status': subscriptionStatus,
-        if (subscriptionRegion != null) 'subscription_region': subscriptionRegion,
-        if (subscriptionCurrency != null) 'subscription_currency': subscriptionCurrency,
-        if (subscriptionExpiresAt != null) 'subscription_expires_at': subscriptionExpiresAt!.toUtc().toIso8601String(),
-        if (verificationStatus != null) 'verification_status': verificationStatus,
+        if (subscriptionRegion != null)
+          'subscription_region': subscriptionRegion,
+        if (subscriptionCurrency != null)
+          'subscription_currency': subscriptionCurrency,
+        if (subscriptionExpiresAt != null)
+          'subscription_expires_at':
+              subscriptionExpiresAt!.toUtc().toIso8601String(),
+        if (verificationStatus != null)
+          'verification_status': verificationStatus,
         'is_online': isOnline,
         'isOnline': isOnline,
         if (lastSeen != null) 'last_seen': lastSeen!.toUtc().toIso8601String(),

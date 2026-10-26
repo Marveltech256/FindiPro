@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -22,8 +21,10 @@ class AnalyticsService {
   void initialize() {
     _flushTimer?.cancel();
     // Flush event buffer every 30 seconds or when threshold reached
-    _flushTimer = Timer.periodic(const Duration(seconds: 30), (_) => flushEvents());
-    debugPrint('>>> [AnalyticsService] Initialized telemetry and event monitoring.');
+    _flushTimer =
+        Timer.periodic(const Duration(seconds: 30), (_) => flushEvents());
+    debugPrint(
+        '>>> [AnalyticsService] Initialized telemetry and event monitoring.');
   }
 
   /// Disposes timer resources
@@ -40,14 +41,20 @@ class AnalyticsService {
     try {
       final currentUser = FirebaseAuth.instance.currentUser;
       final uid = currentUser?.uid ?? 'guest';
-      final userUuid = currentUser != null ? UuidUtils.firebaseUidToUuid(currentUser.uid) : null;
+      final userUuid = currentUser != null
+          ? UuidUtils.firebaseUidToUuid(currentUser.uid)
+          : null;
       final nowIso = DateTime.now().toUtc().toIso8601String();
 
       final eventPayload = {
         'event_name': eventName.trim().toLowerCase(),
         'user_id': userUuid,
         'firebase_uid': uid,
-        'platform': kIsWeb ? 'web' : (Platform.isAndroid ? 'android' : 'ios'),
+        'platform': kIsWeb
+            ? 'web'
+            : (defaultTargetPlatform == TargetPlatform.android
+                ? 'android'
+                : 'ios'),
         'parameters': parameters ?? <String, dynamic>{},
         'created_at': nowIso,
       };
@@ -55,7 +62,9 @@ class AnalyticsService {
       _eventQueue.add(eventPayload);
 
       // Immediate flush for critical conversion events
-      if (eventName.contains('hire') || eventName.contains('payment') || _eventQueue.length >= 10) {
+      if (eventName.contains('hire') ||
+          eventName.contains('payment') ||
+          _eventQueue.length >= 10) {
         await flushEvents();
       }
     } catch (e) {
@@ -64,7 +73,8 @@ class AnalyticsService {
   }
 
   /// Track a generic event (alias for logEvent)
-  Future<void> trackEvent(String eventName, {Map<String, dynamic>? parameters}) async {
+  Future<void> trackEvent(String eventName,
+      {Map<String, dynamic>? parameters}) async {
     await logEvent(eventName, parameters: parameters);
   }
 
@@ -149,9 +159,11 @@ class AnalyticsService {
 
     try {
       await _supabase.from('analytics_events').insert(batch);
-      debugPrint('>>> [AnalyticsService] Flushed ${batch.length} analytics events to Supabase.');
+      debugPrint(
+          '>>> [AnalyticsService] Flushed ${batch.length} analytics events to Supabase.');
     } catch (e) {
-      debugPrint('>>> [AnalyticsService] Failed to flush events to Supabase (restoring queue): $e');
+      debugPrint(
+          '>>> [AnalyticsService] Failed to flush events to Supabase (restoring queue): $e');
       // Re-queue events on transient network failure up to 50 max
       if (_eventQueue.length < 50) {
         _eventQueue.insertAll(0, batch);
@@ -165,16 +177,28 @@ class AnalyticsService {
   Future<Map<String, dynamic>> getPlatformMetrics() async {
     try {
       final now = DateTime.now().toUtc();
-      final last24Hours = now.subtract(const Duration(hours: 24)).toIso8601String();
+      final last24Hours =
+          now.subtract(const Duration(hours: 24)).toIso8601String();
       final last7Days = now.subtract(const Duration(days: 7)).toIso8601String();
 
       final results = await Future.wait([
         _supabase.from('profiles').select('id, role').count(CountOption.exact),
         _supabase.from('providers').select('id').count(CountOption.exact),
-        _supabase.from('bookings').select('id, status').count(CountOption.exact),
+        _supabase
+            .from('bookings')
+            .select('id, status')
+            .count(CountOption.exact),
         _supabase.from('messages').select('id').count(CountOption.exact),
-        _supabase.from('analytics_events').select('id').gte('created_at', last24Hours).count(CountOption.exact),
-        _supabase.from('analytics_events').select('id').gte('created_at', last7Days).count(CountOption.exact),
+        _supabase
+            .from('analytics_events')
+            .select('id')
+            .gte('created_at', last24Hours)
+            .count(CountOption.exact),
+        _supabase
+            .from('analytics_events')
+            .select('id')
+            .gte('created_at', last7Days)
+            .count(CountOption.exact),
       ]);
 
       return {

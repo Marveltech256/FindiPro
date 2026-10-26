@@ -1,0 +1,28 @@
+project_id = "findipro_core"
+
+# Firebase JWTs are validated inside this handler against Google's signed JWKS,
+# project issuer/audience and expiry. Legacy Supabase JWT checks cannot validate
+# Firebase JWTs; this is not an unauthenticated handler.
+[functions.send-push-notification]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false
+
+[functions.ensure-firebase-role]
+verify_jwt = false
+
+[functions.send-otp-email]
+verify_jwt = true
+
+[auth.third_party.firebase]
+enabled = true
+project_id = "findipro-7fe13"
+
+# Firebase JWT is cryptographically verified inside this handler.
+[functions.marketplace-workflow]
+verify_jwt = false
+
+# Firebase JWT signature and private administrator allowlist checked in handler.
+[functions.admin-create-provider]
+verify_jwt = false

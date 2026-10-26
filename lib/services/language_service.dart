@@ -1,51 +1,51 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/localization/app_strings.dart';
 
 class LanguageService extends ChangeNotifier {
-  static final LanguageService _instance = LanguageService._internal();
+  static final LanguageService _instance = LanguageService._();
   factory LanguageService() => _instance;
-  LanguageService._internal() {
-    _loadLanguage();
+  LanguageService._() {
+    ready = _load();
   }
-
-  static const String _prefKey = 'user_selected_language_code';
-
-  String get currentCode => 'en';
-  Locale get currentLocale => const Locale('en');
-
-  AppLanguage get currentLanguage {
-    return AppStrings.supportedLanguages.firstWhere(
-      (l) => l.code == 'en',
-      orElse: () => AppStrings.supportedLanguages.first,
-    );
+  LanguageService.forTesting() {
+    ready = _load();
   }
-
-  List<AppLanguage> get supportedLanguages => [
-    AppStrings.supportedLanguages.firstWhere(
-      (l) => l.code == 'en',
-      orElse: () => AppStrings.supportedLanguages.first,
-    ),
-  ];
-
-  Future<void> _loadLanguage() async {
+  late final Future<void> ready;
+  static const codes = ['en', 'fr', 'pt', 'sw'];
+  static const _key = 'user_selected_language_code';
+  String _code = 'en';
+  String get currentCode => _code;
+  Locale get currentLocale => Locale(_code);
+  AppLanguage get currentLanguage =>
+      supportedLanguages.firstWhere((l) => l.code == _code);
+  List<AppLanguage> get supportedLanguages => AppStrings.supportedLanguages
+      .where((l) => codes.contains(l.code))
+      .toList();
+  Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      // Reset any previously saved non-English preference back to English
-      if (prefs.containsKey(_prefKey)) {
-        await prefs.remove(_prefKey);
+      final code = prefs.getString(_key);
+      if (codes.contains(code)) {
+        _code = code!;
+        Intl.defaultLocale = _code;
+        notifyListeners();
       }
-    } catch (e) {
-      debugPrint('>>> [LanguageService._loadLanguage] Error: $e');
-    }
+    } catch (_) {}
   }
 
   Future<void> setLanguage(String code) async {
-    // English-only: no-op
+    if (!codes.contains(code)) throw ArgumentError('Unsupported app language');
+    await ready;
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(_key, code)) {
+      throw StateError('Language could not be saved');
+    }
+    _code = code;
+    Intl.defaultLocale = code;
+    notifyListeners();
   }
 
-  String tr(String key) {
-    return AppStrings.get(key, lang: 'en');
-  }
+  String tr(String key) => AppStrings.get(key, lang: _code);
 }
-

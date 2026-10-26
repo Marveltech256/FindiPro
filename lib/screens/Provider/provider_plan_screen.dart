@@ -1,4 +1,5 @@
-import 'dart:io';
+import '../../core/widgets/picked_file_image.dart';
+import '../../core/platform/platform_file.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -8,6 +9,7 @@ import '../../models/verification_request.dart';
 import '../../repositories/user_repository.dart';
 import '../../repositories/verification_repository.dart';
 import '../../services/location_service.dart';
+import '../../services/verification_requirements.dart';
 import '../../services/provider_entitlement_service.dart';
 import '../../services/storage_service.dart';
 
@@ -69,13 +71,16 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
     );
 
     final billingPeriod = _isYearly ? 'yearly' : 'monthly';
-    final planTitle = plan == 'premium' ? 'FindiPro Premium' : 'FindiPro Verified';
-    final priceText = _isYearly ? price.formattedYearly : price.formattedMonthly;
+    final planTitle =
+        plan == 'premium' ? 'FindiPro Premium' : 'FindiPro Verified';
+    final priceText =
+        _isYearly ? price.formattedYearly : price.formattedMonthly;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface,
+      backgroundColor: Theme.of(context).cardTheme.color ??
+          Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -103,19 +108,24 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                 child: Icon(
                   plan == 'premium' ? Icons.stars : Icons.verified,
                   size: 44,
-                  color: plan == 'premium' ? const Color(0xFFD97706) : Colors.blue,
+                  color:
+                      plan == 'premium' ? const Color(0xFFD97706) : Colors.blue,
                 ),
               ),
               const SizedBox(height: 16),
               Text(
                 '$planTitle Subscription',
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 6),
               Text(
                 'Price: $priceText ($billingPeriod billing, $_selectedRegion region)',
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF06B6D4)),
+                style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF06B6D4)),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
@@ -130,7 +140,8 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                   children: [
                     Row(
                       children: [
-                        Icon(Icons.hourglass_top, color: Colors.amber.shade900, size: 20),
+                        Icon(Icons.hourglass_top,
+                            color: Colors.amber.shade900, size: 20),
                         const SizedBox(width: 8),
                         Text(
                           'In-App Payments Coming Soon!',
@@ -162,10 +173,13 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF06B6D4),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Got It', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  child: const Text('Got It',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 ),
               ),
             ],
@@ -175,11 +189,14 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
     );
   }
 
-  void _showVerificationModal(BuildContext context, {VerificationRequest? previousRequest}) {
+  void _showVerificationModal(BuildContext context,
+      {VerificationRequest? previousRequest}) {
     final user = _currentUser;
     if (user == null) return;
 
-    final idNumberController = TextEditingController(text: previousRequest?.nationalIdNumber ?? '');
+    final requirements = VerificationRequirements.forCountry(user.countryCode);
+    final idNumberController =
+        TextEditingController(text: previousRequest?.nationalIdNumber ?? '');
     final formKey = GlobalKey<FormState>();
     final picker = ImagePicker();
     final storage = StorageService();
@@ -205,26 +222,32 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ListTile(
-                  leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF06B6D4)),
-                  title: const Text('Take Photo with Camera', style: TextStyle(fontWeight: FontWeight.bold)),
+                  leading: const Icon(Icons.camera_alt_outlined,
+                      color: Color(0xFF06B6D4)),
+                  title: const Text('Take Photo with Camera',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                   onTap: () async {
                     Navigator.pop(sheetCtx);
                     try {
-                      final x = await picker.pickImage(source: ImageSource.camera, imageQuality: 85);
-                      if (x != null) onSelected(File(x.path));
+                      final x = await picker.pickImage(
+                          source: ImageSource.camera, imageQuality: 85);
+                      if (x != null) onSelected(fileFromPicker(x));
                     } catch (e) {
                       debugPrint('Camera error: $e');
                     }
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF06B6D4)),
-                  title: const Text('Choose from Photo Gallery', style: TextStyle(fontWeight: FontWeight.bold)),
+                  leading: const Icon(Icons.photo_library_outlined,
+                      color: Color(0xFF06B6D4)),
+                  title: const Text('Choose from Photo Gallery',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                   onTap: () async {
                     Navigator.pop(sheetCtx);
                     try {
-                      final x = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-                      if (x != null) onSelected(File(x.path));
+                      final x = await picker.pickImage(
+                          source: ImageSource.gallery, imageQuality: 85);
+                      if (x != null) onSelected(fileFromPicker(x));
                     } catch (e) {
                       debugPrint('Gallery error: $e');
                     }
@@ -240,7 +263,8 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface,
+      backgroundColor: Theme.of(context).cardTheme.color ??
+          Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -276,20 +300,26 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                       const SizedBox(height: 16),
                       Row(
                         children: [
-                          const Icon(Icons.verified_user_outlined, color: Color(0xFF06B6D4), size: 26),
+                          const Icon(Icons.verified_user_outlined,
+                              color: Color(0xFF06B6D4), size: 26),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              previousRequest?.status == 'rejected' ? 'Resubmit Verification' : 'Provider Identity Verification',
-                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                              previousRequest?.status == 'rejected'
+                                  ? 'Resubmit Verification'
+                                  : 'Provider Identity Verification',
+                              style: const TextStyle(
+                                  fontSize: 18, fontWeight: FontWeight.bold),
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Upload your National ID or government-issued identification to earn the Blue Verified badge. All documents are stored in private encrypted storage.',
-                        style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurfaceVariant),
+                        requirements.guidance,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: theme.colorScheme.onSurfaceVariant),
                       ),
                       const SizedBox(height: 16),
                       TextFormField(
@@ -300,14 +330,17 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           prefixIcon: Icon(Icons.credit_card_outlined),
                           border: OutlineInputBorder(),
                         ),
-                        validator: (val) => val == null || val.trim().isEmpty ? 'Please enter your ID number' : null,
+                        validator: (val) => val == null || val.trim().isEmpty
+                            ? 'Please enter your ID number'
+                            : null,
                       ),
                       const SizedBox(height: 16),
 
                       // Document Upload Cards
                       const Text(
-                        'National ID Photos (Required Front, Optional Back):',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        'Identity page/front required; reverse for two-sided documents:',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 13),
                       ),
                       const SizedBox(height: 8),
                       Row(
@@ -316,35 +349,59 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           Expanded(
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
-                              onTap: () => pickDoc((f) => setModalState(() => idFrontFile = f)),
+                              onTap: () => pickDoc(
+                                  (f) => setModalState(() => idFrontFile = f)),
                               child: Container(
                                 height: 95,
                                 decoration: BoxDecoration(
-                                  color: theme.colorScheme.surfaceContainerHighest.withAlpha(80),
+                                  color: theme
+                                      .colorScheme.surfaceContainerHighest
+                                      .withAlpha(80),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
-                                    color: (idFrontFile != null || existingFrontUrl != null)
+                                    color: (idFrontFile != null ||
+                                            existingFrontUrl != null)
                                         ? const Color(0xFF10B981)
-                                        : theme.colorScheme.outline.withAlpha(50),
+                                        : theme.colorScheme.outline
+                                            .withAlpha(50),
                                   ),
                                 ),
                                 child: idFrontFile != null
                                     ? ClipRRect(
                                         borderRadius: BorderRadius.circular(12),
-                                        child: Image.file(idFrontFile!, fit: BoxFit.cover),
+                                        child: PickedFileImage(idFrontFile!,
+                                            fit: BoxFit.cover),
                                       )
                                     : (existingFrontUrl != null
                                         ? ClipRRect(
-                                            borderRadius: BorderRadius.circular(12),
-                                            child: Image.network(existingFrontUrl, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.check_circle, color: Colors.green)),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            child: Image.network(
+                                                existingFrontUrl,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) =>
+                                                    const Icon(
+                                                        Icons.check_circle,
+                                                        color: Colors.green)),
                                           )
                                         : Column(
-                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
                                             children: [
-                                              const Icon(Icons.add_a_photo_outlined, color: Color(0xFF06B6D4), size: 26),
+                                              const Icon(
+                                                  Icons.add_a_photo_outlined,
+                                                  color: Color(0xFF06B6D4),
+                                                  size: 26),
                                               const SizedBox(height: 4),
-                                              const Text('ID Front *', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                              const Text('Camera / Gallery', style: TextStyle(fontSize: 9, color: Colors.grey)),
+                                              const Text('ID Front *',
+                                                  style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.bold)),
+                                              const Text('Camera / Gallery',
+                                                  style: TextStyle(
+                                                      fontSize: 9,
+                                                      color: Colors.grey)),
                                             ],
                                           )),
                               ),
@@ -355,35 +412,59 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           Expanded(
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
-                              onTap: () => pickDoc((f) => setModalState(() => idBackFile = f)),
+                              onTap: () => pickDoc(
+                                  (f) => setModalState(() => idBackFile = f)),
                               child: Container(
                                 height: 95,
                                 decoration: BoxDecoration(
-                                  color: theme.colorScheme.surfaceContainerHighest.withAlpha(80),
+                                  color: theme
+                                      .colorScheme.surfaceContainerHighest
+                                      .withAlpha(80),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
-                                    color: (idBackFile != null || existingBackUrl != null)
+                                    color: (idBackFile != null ||
+                                            existingBackUrl != null)
                                         ? const Color(0xFF10B981)
-                                        : theme.colorScheme.outline.withAlpha(50),
+                                        : theme.colorScheme.outline
+                                            .withAlpha(50),
                                   ),
                                 ),
                                 child: idBackFile != null
                                     ? ClipRRect(
                                         borderRadius: BorderRadius.circular(12),
-                                        child: Image.file(idBackFile!, fit: BoxFit.cover),
+                                        child: PickedFileImage(idBackFile!,
+                                            fit: BoxFit.cover),
                                       )
                                     : (existingBackUrl != null
                                         ? ClipRRect(
-                                            borderRadius: BorderRadius.circular(12),
-                                            child: Image.network(existingBackUrl, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.check_circle, color: Colors.green)),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            child: Image.network(
+                                                existingBackUrl,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) =>
+                                                    const Icon(
+                                                        Icons.check_circle,
+                                                        color: Colors.green)),
                                           )
                                         : Column(
-                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
                                             children: [
-                                              const Icon(Icons.flip_to_back_outlined, color: Color(0xFF06B6D4), size: 26),
+                                              const Icon(
+                                                  Icons.flip_to_back_outlined,
+                                                  color: Color(0xFF06B6D4),
+                                                  size: 26),
                                               const SizedBox(height: 4),
-                                              const Text('ID Back (Optional)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                              const Text('Camera / Gallery', style: TextStyle(fontSize: 9, color: Colors.grey)),
+                                              const Text('ID Back (Optional)',
+                                                  style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.bold)),
+                                              const Text('Camera / Gallery',
+                                                  style: TextStyle(
+                                                      fontSize: 9,
+                                                      color: Colors.grey)),
                                             ],
                                           )),
                               ),
@@ -396,14 +477,17 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                       // Business Document (Optional)
                       InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () => pickDoc((f) => setModalState(() => businessDocFile = f)),
+                        onTap: () => pickDoc(
+                            (f) => setModalState(() => businessDocFile = f)),
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerHighest.withAlpha(50),
+                            color: theme.colorScheme.surfaceContainerHighest
+                                .withAlpha(50),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: (businessDocFile != null || existingDocUrl != null)
+                              color: (businessDocFile != null ||
+                                      existingDocUrl != null)
                                   ? const Color(0xFF10B981)
                                   : theme.colorScheme.outline.withAlpha(40),
                             ),
@@ -411,10 +495,12 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           child: Row(
                             children: [
                               Icon(
-                                (businessDocFile != null || existingDocUrl != null)
+                                (businessDocFile != null ||
+                                        existingDocUrl != null)
                                     ? Icons.check_circle
                                     : Icons.business_center_outlined,
-                                color: (businessDocFile != null || existingDocUrl != null)
+                                color: (businessDocFile != null ||
+                                        existingDocUrl != null)
                                     ? const Color(0xFF10B981)
                                     : const Color(0xFF06B6D4),
                               ),
@@ -425,13 +511,18 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                                   children: [
                                     const Text(
                                       'Business Registration / License (Optional)',
-                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12),
                                     ),
                                     Text(
                                       businessDocFile != null
-                                          ? 'Document selected: ${businessDocFile!.path.split(Platform.pathSeparator).last}'
-                                          : (existingDocUrl != null ? 'Previous document attached' : 'Tap to take photo or upload from Gallery'),
-                                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                          ? 'Document selected: ${fileName(businessDocFile!)}'
+                                          : (existingDocUrl != null
+                                              ? 'Previous document attached'
+                                              : 'Tap to take photo or upload from Gallery'),
+                                      style: const TextStyle(
+                                          fontSize: 11, color: Colors.grey),
                                     ),
                                   ],
                                 ),
@@ -449,15 +540,19 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF06B6D4),
                             foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
                           onPressed: isSubmitting
                               ? null
                               : () async {
                                   if (!formKey.currentState!.validate()) return;
-                                  if (idFrontFile == null && existingFrontUrl == null) {
+                                  if (idFrontFile == null &&
+                                      existingFrontUrl == null) {
                                     ScaffoldMessenger.of(modalCtx).showSnackBar(
-                                      const SnackBar(content: Text('Please take a photo or select your ID document (Front).')),
+                                      const SnackBar(
+                                          content: Text(
+                                              'Please take a photo or select your ID document (Front).')),
                                     );
                                     return;
                                   }
@@ -494,10 +589,14 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                                     }
 
                                     final req = VerificationRequest(
+                                      countryCode: user.countryCode,
                                       id: previousRequest?.id ?? '',
                                       providerId: user.uid,
-                                      providerName: user.name.isNotEmpty ? user.name : (user.businessName ?? 'Provider'),
-                                      nationalIdNumber: idNumberController.text.trim(),
+                                      providerName: user.name.isNotEmpty
+                                          ? user.name
+                                          : (user.businessName ?? 'Provider'),
+                                      nationalIdNumber:
+                                          idNumberController.text.trim(),
                                       idFrontUrl: frontUrl,
                                       idBackUrl: backUrl,
                                       businessDocUrl: docUrl,
@@ -508,9 +607,11 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                                     await _verifRepo.submitRequest(req);
                                     if (modalCtx.mounted) {
                                       Navigator.pop(modalCtx);
-                                      ScaffoldMessenger.of(context).showSnackBar(
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
                                         const SnackBar(
-                                          content: Text('National ID & verification documents submitted! Under review by admin.'),
+                                          content: Text(
+                                              'National ID & verification documents submitted! Under review by admin.'),
                                           backgroundColor: Colors.green,
                                         ),
                                       );
@@ -519,8 +620,11 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                                   } catch (e) {
                                     if (modalCtx.mounted) {
                                       setModalState(() => isSubmitting = false);
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Submission failed: $e')),
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                            content:
+                                                Text('Submission failed: $e')),
                                       );
                                     }
                                   }
@@ -529,9 +633,13 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                               ? const SizedBox(
                                   width: 20,
                                   height: 20,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                      color: Colors.white, strokeWidth: 2),
                                 )
-                              : const Text('Submit for Review', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                              : const Text('Submit for Review',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16)),
                         ),
                       ),
                     ],
@@ -545,7 +653,8 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
     );
   }
 
-  Widget _buildIdentityVerificationSection(BuildContext context, ThemeData theme) {
+  Widget _buildIdentityVerificationSection(
+      BuildContext context, ThemeData theme) {
     final user = _currentUser;
     if (user == null) return const SizedBox.shrink();
 
@@ -553,8 +662,9 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
       stream: _verifRepo.watchLatestRequestForProvider(user.uid),
       builder: (context, snapshot) {
         final req = snapshot.data;
-        final status = (req?.status ?? user.verificationStatus ?? 'unverified').toLowerCase();
-        final isApproved = status == 'approved' || user.isVerifiedBadge;
+        final status = (req?.status ?? user.verificationStatus ?? 'unverified')
+            .toLowerCase();
+        final isApproved = status == 'approved';
         final isPending = status == 'pending';
         final isRejected = status == 'rejected';
 
@@ -562,27 +672,33 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
         Color accentColor = const Color(0xFF06B6D4);
         IconData statusIcon = Icons.shield_outlined;
         String statusTitle = 'Identity Verification';
-        String statusDesc = 'Submit your National ID and business qualifications to obtain the Blue Verification badge.';
+        String statusDesc =
+            'Request identity review on any plan. Business credentials are assessed separately.';
 
         if (isApproved) {
           cardBg = Colors.blue.withAlpha(20);
           accentColor = Colors.blue;
           statusIcon = Icons.verified;
           statusTitle = 'Identity Verified';
-          statusDesc = 'Your identity and business documents have been approved by admin. Your Blue Verified Trust badge is active.';
+          statusDesc =
+              'Your identity documents have been reviewed. Business credentials require separate approval.';
         } else if (isPending) {
           cardBg = Colors.orange.withAlpha(20);
           accentColor = Colors.orange;
           statusIcon = Icons.schedule;
           statusTitle = 'Verification Under Review';
-          statusDesc = 'Your verification application is currently under review by our admin team. You will be notified once approved.';
+          statusDesc =
+              'Your verification application is currently under review by our admin team. You will be notified once approved.';
         } else if (isRejected) {
           cardBg = Colors.red.withAlpha(20);
           accentColor = Colors.red;
           statusIcon = Icons.error_outline;
           statusTitle = 'Verification Rejected';
-          final reason = (req?.notes != null && req!.notes!.isNotEmpty) ? req.notes! : 'Documents were unclear or did not meet requirements.';
-          statusDesc = 'Reason: $reason\nPlease review your documents and resubmit.';
+          final reason = (req?.notes != null && req!.notes!.isNotEmpty)
+              ? req.notes!
+              : 'Documents were unclear or did not meet requirements.';
+          statusDesc =
+              'Reason: $reason\nPlease review your documents and resubmit.';
         }
 
         return Container(
@@ -611,7 +727,8 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                     ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: accentColor.withAlpha(30),
                       borderRadius: BorderRadius.circular(8),
@@ -640,14 +757,26 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: accentColor,
                       side: BorderSide(color: accentColor),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
                     ),
-                    icon: Icon(isRejected ? Icons.refresh : (isPending ? Icons.edit_document : Icons.upload_file), size: 18),
+                    icon: Icon(
+                        isRejected
+                            ? Icons.refresh
+                            : (isPending
+                                ? Icons.edit_document
+                                : Icons.upload_file),
+                        size: 18),
                     label: Text(
-                      isRejected ? 'Resubmit Verification Documents' : (isPending ? 'Update Submitted Documents' : 'Apply for Identity Verification'),
+                      isRejected
+                          ? 'Resubmit Verification Documents'
+                          : (isPending
+                              ? 'Update Submitted Documents'
+                              : 'Apply for Identity Verification'),
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
-                    onPressed: () => _showVerificationModal(context, previousRequest: req),
+                    onPressed: () =>
+                        _showVerificationModal(context, previousRequest: req),
                   ),
                 ),
               ],
@@ -700,11 +829,15 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                         radius: 22,
                         backgroundColor: currentPlan == 'premium'
                             ? const Color(0xFFD97706)
-                            : (currentPlan == 'verified' ? Colors.blue : Colors.grey.shade700),
+                            : (currentPlan == 'verified'
+                                ? Colors.blue
+                                : Colors.grey.shade700),
                         child: Icon(
                           currentPlan == 'premium'
                               ? Icons.stars
-                              : (currentPlan == 'verified' ? Icons.verified : Icons.person),
+                              : (currentPlan == 'verified'
+                                  ? Icons.verified
+                                  : Icons.person),
                           color: Colors.white,
                           size: 24,
                         ),
@@ -716,13 +849,16 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           children: [
                             const Text(
                               'Your FindiPro Plan',
-                              style: TextStyle(color: Colors.white70, fontSize: 12),
+                              style: TextStyle(
+                                  color: Colors.white70, fontSize: 12),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               currentPlan == 'premium'
                                   ? 'FindiPro Premium'
-                                  : (currentPlan == 'verified' ? 'FindiPro Verified' : 'Basic (Free)'),
+                                  : (currentPlan == 'verified'
+                                      ? 'FindiPro Verified'
+                                      : 'Basic (Free)'),
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.bold,
@@ -733,7 +869,8 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
                           color: Colors.white.withAlpha(30),
                           borderRadius: BorderRadius.circular(12),
@@ -771,10 +908,18 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             decoration: BoxDecoration(
-                              color: !_isYearly ? (theme.cardTheme.color ?? theme.colorScheme.surface) : Colors.transparent,
+                              color: !_isYearly
+                                  ? (theme.cardTheme.color ??
+                                      theme.colorScheme.surface)
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(26),
                               boxShadow: !_isYearly
-                                  ? [BoxShadow(color: Colors.black.withAlpha(20), blurRadius: 4, offset: const Offset(0, 2))]
+                                  ? [
+                                      BoxShadow(
+                                          color: Colors.black.withAlpha(20),
+                                          blurRadius: 4,
+                                          offset: const Offset(0, 2))
+                                    ]
                                   : null,
                             ),
                             alignment: Alignment.center,
@@ -783,7 +928,10 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 14,
-                                color: !_isYearly ? theme.colorScheme.onSurface : theme.colorScheme.onSurface.withAlpha(150),
+                                color: !_isYearly
+                                    ? theme.colorScheme.onSurface
+                                    : theme.colorScheme.onSurface
+                                        .withAlpha(150),
                               ),
                             ),
                           ),
@@ -795,10 +943,18 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             decoration: BoxDecoration(
-                              color: _isYearly ? (theme.cardTheme.color ?? theme.colorScheme.surface) : Colors.transparent,
+                              color: _isYearly
+                                  ? (theme.cardTheme.color ??
+                                      theme.colorScheme.surface)
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(26),
                               boxShadow: _isYearly
-                                  ? [BoxShadow(color: Colors.black.withAlpha(20), blurRadius: 4, offset: const Offset(0, 2))]
+                                  ? [
+                                      BoxShadow(
+                                          color: Colors.black.withAlpha(20),
+                                          blurRadius: 4,
+                                          offset: const Offset(0, 2))
+                                    ]
                                   : null,
                             ),
                             alignment: Alignment.center,
@@ -810,12 +966,16 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                                   style: TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 14,
-                                    color: _isYearly ? theme.colorScheme.onSurface : theme.colorScheme.onSurface.withAlpha(150),
+                                    color: _isYearly
+                                        ? theme.colorScheme.onSurface
+                                        : theme.colorScheme.onSurface
+                                            .withAlpha(150),
                                   ),
                                 ),
                                 const SizedBox(width: 6),
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
                                   decoration: BoxDecoration(
                                     color: Colors.green.shade600,
                                     borderRadius: BorderRadius.circular(10),
@@ -845,7 +1005,8 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                   price: 'Free',
                   badgeWidget: null,
                   isCurrent: currentPlan == 'basic',
-                  buttonText: currentPlan == 'basic' ? 'Current Plan' : 'Standard Tier',
+                  buttonText:
+                      currentPlan == 'basic' ? 'Current Plan' : 'Standard Tier',
                   buttonAction: null,
                   cardColor: theme.cardTheme.color ?? theme.colorScheme.surface,
                   borderColor: currentPlan == 'basic'
@@ -858,7 +1019,7 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                     'In-app messaging & reviews',
                     'Standard search & location discovery',
                     'Up to 2 portfolio images',
-                    'No verification badge',
+                    'Identity review available separately',
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -866,25 +1027,35 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                 // 4. FINDIPRO VERIFIED PLAN CARD
                 _buildPlanCard(
                   title: 'FindiPro Verified',
-                  price: _isYearly ? verifiedPrice.formattedYearly : verifiedPrice.formattedMonthly,
+                  price: _isYearly
+                      ? verifiedPrice.formattedYearly
+                      : verifiedPrice.formattedMonthly,
                   savingText: _isYearly ? verifiedPrice.formattedSaving : null,
                   badgeWidget: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.verified, color: Colors.blue, size: 18),
                       SizedBox(width: 4),
-                      Text('Blue Badge', style: TextStyle(color: Colors.blue, fontWeight: FontWeight.bold, fontSize: 12)),
+                      Text('Pro Plan',
+                          style: TextStyle(
+                              color: Colors.blue,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12)),
                     ],
                   ),
                   isCurrent: currentPlan == 'verified',
-                  buttonText: currentPlan == 'verified' ? 'Renew / Extend' : 'Get Verified',
+                  buttonText: currentPlan == 'verified'
+                      ? 'Renew / Extend'
+                      : 'View Pro Plan',
                   buttonAction: () => _handleSubscribe('verified'),
                   cardColor: Colors.blue.withAlpha(15),
-                  borderColor: currentPlan == 'verified' ? Colors.green : Colors.blue.withAlpha(80),
+                  borderColor: currentPlan == 'verified'
+                      ? Colors.green
+                      : Colors.blue.withAlpha(80),
                   features: const [
-                    'Blue Verified Trust Badge',
-                    'Identity & business verification status',
-                    'Higher customer trust presentation',
+                    'Identity review is separate from this plan',
+                    'Reviewed credentials shown after approval',
+                    'Paid tier does not certify service quality',
                     'Up to 5 portfolio/work images',
                     'Priority FindiPro support',
                     'All core messaging & request features',
@@ -895,14 +1066,20 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                 // 5. FINDIPRO PREMIUM PLAN CARD
                 _buildPlanCard(
                   title: 'FindiPro Premium',
-                  price: _isYearly ? premiumPrice.formattedYearly : premiumPrice.formattedMonthly,
+                  price: _isYearly
+                      ? premiumPrice.formattedYearly
+                      : premiumPrice.formattedMonthly,
                   savingText: _isYearly ? premiumPrice.formattedSaving : null,
                   badgeWidget: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.stars, color: Colors.amber.shade700, size: 18),
                       const SizedBox(width: 4),
-                      Text('Golden Badge', style: TextStyle(color: Colors.amber.shade800, fontWeight: FontWeight.bold, fontSize: 12)),
+                      Text('Golden Badge',
+                          style: TextStyle(
+                              color: Colors.amber.shade800,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12)),
                     ],
                   ),
                   isCurrent: currentPlan == 'premium',
@@ -911,7 +1088,9 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                       : 'Upgrade to Premium',
                   buttonAction: () => _handleSubscribe('premium'),
                   cardColor: Colors.amber.withAlpha(18),
-                  borderColor: currentPlan == 'premium' ? Colors.amber.shade700 : Colors.amber.shade300,
+                  borderColor: currentPlan == 'premium'
+                      ? Colors.amber.shade700
+                      : Colors.amber.shade300,
                   features: const [
                     'Golden Premium VIP Badge',
                     'All Verified benefits included',
@@ -973,7 +1152,8 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w800),
                 ),
               ),
               if (badgeWidget != null) ...[
@@ -982,14 +1162,18 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
               ],
               if (isCurrent)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: Colors.green.shade600,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: const Text(
                     'Active',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11),
                   ),
                 ),
             ],
@@ -1001,19 +1185,26 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
             children: [
               Text(
                 price,
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: theme.colorScheme.onSurface),
+                style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    color: theme.colorScheme.onSurface),
               ),
               if (savingText != null) ...[
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
                     color: Colors.green.withAlpha(30),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     savingText,
-                    style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 12),
+                    style: const TextStyle(
+                        color: Colors.green,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12),
                   ),
                 ),
               ],
@@ -1027,12 +1218,15 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.check_circle, color: Colors.green, size: 18),
+                    const Icon(Icons.check_circle,
+                        color: Colors.green, size: 18),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         f,
-                        style: TextStyle(fontSize: 13, color: theme.colorScheme.onSurface.withAlpha(220)),
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: theme.colorScheme.onSurface.withAlpha(220)),
                       ),
                     ),
                   ],
@@ -1043,13 +1237,16 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
             width: double.infinity,
             child: ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: isCurrent ? Colors.grey.shade400 : const Color(0xFF06B6D4),
+                backgroundColor:
+                    isCurrent ? Colors.grey.shade400 : const Color(0xFF06B6D4),
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
                 padding: const EdgeInsets.symmetric(vertical: 12),
               ),
               onPressed: buttonAction,
-              child: Text(buttonText, style: const TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(buttonText,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
           ),
         ],
@@ -1062,22 +1259,97 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
     final subtleBorder = theme.colorScheme.outline.withAlpha(50);
 
     final rows = [
-      {'feature': 'Provider profile', 'basic': '✓', 'verified': '✓', 'premium': '✓'},
-      {'feature': 'List services', 'basic': '✓', 'verified': '✓', 'premium': '✓'},
-      {'feature': 'Receive enquiries', 'basic': '✓', 'verified': '✓', 'premium': '✓'},
-      {'feature': 'Hire requests', 'basic': '✓', 'verified': '✓', 'premium': '✓'},
+      {
+        'feature': 'Provider profile',
+        'basic': '✓',
+        'verified': '✓',
+        'premium': '✓'
+      },
+      {
+        'feature': 'List services',
+        'basic': '✓',
+        'verified': '✓',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Receive enquiries',
+        'basic': '✓',
+        'verified': '✓',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Hire requests',
+        'basic': '✓',
+        'verified': '✓',
+        'premium': '✓'
+      },
       {'feature': 'Messaging', 'basic': '✓', 'verified': '✓', 'premium': '✓'},
-      {'feature': 'Customer reviews', 'basic': '✓', 'verified': '✓', 'premium': '✓'},
-      {'feature': 'Blue Verified Badge', 'basic': '✗', 'verified': '✓', 'premium': '✗'},
-      {'feature': 'Golden VIP Badge', 'basic': '✗', 'verified': '✗', 'premium': '✓'},
-      {'feature': 'Identity Verification', 'basic': '✗', 'verified': '✓', 'premium': '✓'},
-      {'feature': 'Portfolio Images', 'basic': '2', 'verified': '5', 'premium': '10'},
-      {'feature': 'Priority Ranking', 'basic': '✗', 'verified': '✗', 'premium': '✓'},
-      {'feature': 'Featured Placement', 'basic': '✗', 'verified': '✗', 'premium': '✓'},
-      {'feature': 'Analytics Dashboard', 'basic': '✗', 'verified': '✗', 'premium': '✓'},
-      {'feature': 'Unlimited Services', 'basic': '✗', 'verified': '✗', 'premium': '✓'},
-      {'feature': 'Promotional Tools', 'basic': '✗', 'verified': '✗', 'premium': '✓'},
-      {'feature': 'Priority Support', 'basic': '✗', 'verified': '✓', 'premium': '✓'},
+      {
+        'feature': 'Customer reviews',
+        'basic': '✓',
+        'verified': '✓',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Identity review (separate)',
+        'basic': 'Available',
+        'verified': 'Available',
+        'premium': 'Available'
+      },
+      {
+        'feature': 'Golden VIP Badge',
+        'basic': '✗',
+        'verified': '✗',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Document review',
+        'basic': 'Available',
+        'verified': 'Available',
+        'premium': 'Available'
+      },
+      {
+        'feature': 'Portfolio Images',
+        'basic': '2',
+        'verified': '5',
+        'premium': '10'
+      },
+      {
+        'feature': 'Priority Ranking',
+        'basic': '✗',
+        'verified': '✗',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Featured Placement',
+        'basic': '✗',
+        'verified': '✗',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Analytics Dashboard',
+        'basic': '✗',
+        'verified': '✗',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Unlimited Services',
+        'basic': '✗',
+        'verified': '✗',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Promotional Tools',
+        'basic': '✗',
+        'verified': '✗',
+        'premium': '✓'
+      },
+      {
+        'feature': 'Priority Support',
+        'basic': '✗',
+        'verified': '✓',
+        'premium': '✓'
+      },
     ];
 
     return Container(
@@ -1097,24 +1369,40 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
           TableRow(
             decoration: BoxDecoration(
               color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(16)),
             ),
             children: const [
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                child: Text('Feature', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                child: Text('Feature',
+                    style:
+                        TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               ),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                child: Text('Basic', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                child: Text('Basic',
+                    textAlign: TextAlign.center,
+                    style:
+                        TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               ),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                child: Text('Verified', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.blue)),
+                child: Text('Verified',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        color: Colors.blue)),
               ),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                child: Text('Premium', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFD97706))),
+                child: Text('Premium',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        color: Color(0xFFD97706))),
               ),
             ],
           ),
@@ -1125,42 +1413,53 @@ class _ProviderPlanScreenState extends State<ProviderPlanScreen> {
               ),
               children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Text(r['feature']!, style: const TextStyle(fontSize: 12)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child:
+                      Text(r['feature']!, style: const TextStyle(fontSize: 12)),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                   child: Text(
                     r['basic']!,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: r['basic'] == '✗' ? Colors.grey.shade400 : theme.colorScheme.onSurface,
+                      color: r['basic'] == '✗'
+                          ? Colors.grey.shade400
+                          : theme.colorScheme.onSurface,
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                   child: Text(
                     r['verified']!,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: r['verified'] == '✗' ? Colors.grey.shade400 : Colors.blue,
+                      color: r['verified'] == '✗'
+                          ? Colors.grey.shade400
+                          : Colors.blue,
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                   child: Text(
                     r['premium']!,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: r['premium'] == '✗' ? Colors.grey.shade400 : const Color(0xFFD97706),
+                      color: r['premium'] == '✗'
+                          ? Colors.grey.shade400
+                          : const Color(0xFFD97706),
                     ),
                   ),
                 ),

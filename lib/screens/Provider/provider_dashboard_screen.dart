@@ -1,4 +1,12 @@
+import '../../services/provider_business_metrics.dart';
+import '../../services/marketplace_format.dart';
+import '../../models/provider_trust.dart';
+import '../../repositories/provider_trust_repository.dart';
+import '../../core/widgets/provider_trust_card.dart';
 import 'dart:async';
+import '../../core/config/marketplace_capabilities.dart';
+import '../work/work_management_screen.dart';
+import '../work/business_tools_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,7 +28,8 @@ class ProviderDashboardScreen extends StatefulWidget {
   const ProviderDashboardScreen({super.key});
 
   @override
-  State<ProviderDashboardScreen> createState() => _ProviderDashboardScreenState();
+  State<ProviderDashboardScreen> createState() =>
+      _ProviderDashboardScreenState();
 }
 
 class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
@@ -35,6 +44,7 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
   UserModel? _currentUser;
   bool _loading = true;
   List<Map<String, dynamic>> _allRequests = [];
+  ProviderTrust _trust = const ProviderTrust();
   Map<String, dynamic> _ratingSummary = {'average': 0.0, 'count': 0};
   List<ReviewModel> _recentReviews = [];
   StreamSubscription<User?>? _authSub;
@@ -79,20 +89,27 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
       final results = await Future.wait([
         _userRepo.getUser(uid),
         _bookingRepo.getProviderRequests(uid),
-        _reviewRepo.getProviderRatingSummary(uid),
+        ProviderTrustRepository().getSummary(uid),
         _reviewRepo.getProviderReviews(uid),
       ]);
 
       final user = results[0] as UserModel?;
       final requests = results[1] as List<Map<String, dynamic>>;
-      final summary = results[2] as Map<String, dynamic>;
+      final trust = results[2] as ProviderTrust;
       final reviews = results[3] as List<ReviewModel>;
 
       if (mounted) {
         setState(() {
           _currentUser = user;
           _allRequests = requests;
-          _ratingSummary = summary;
+          _trust = trust;
+          _ratingSummary = {
+            'average': reviews.isEmpty
+                ? 0.0
+                : reviews.fold<double>(0, (total, r) => total + r.rating) /
+                    reviews.length,
+            'count': reviews.length
+          };
           _recentReviews = reviews;
           _loading = false;
         });
@@ -123,7 +140,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
         builder: (ctx) {
           final theme = Theme.of(ctx);
           return Dialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
@@ -147,7 +165,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                         ),
                       ],
                     ),
-                    child: const Icon(Icons.stars, color: Colors.white, size: 40),
+                    child:
+                        const Icon(Icons.stars, color: Colors.white, size: 40),
                   ),
                   const SizedBox(height: 18),
                   const Text(
@@ -174,19 +193,29 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     decoration: BoxDecoration(
                       color: const Color(0xFFD97706).withAlpha(20),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFD97706).withAlpha(60)),
+                      border: Border.all(
+                          color: const Color(0xFFD97706).withAlpha(60)),
                     ),
                     child: Column(
                       children: [
-                        _perkRow(Icons.verified, 'Golden VIP & Verified Badge Active', const Color(0xFFD97706)),
+                        _perkRow(
+                            Icons.verified,
+                            'Golden VIP & Verified Badge Active',
+                            const Color(0xFFD97706)),
                         const SizedBox(height: 8),
-                        _perkRow(Icons.trending_up, 'Priority Marketplace Search Ranking', Colors.green),
+                        _perkRow(
+                            Icons.trending_up,
+                            'Priority Marketplace Search Ranking',
+                            Colors.green),
                         const SizedBox(height: 8),
-                        _perkRow(Icons.photo_library, 'Unlimited Portfolio Work Photos', Colors.blue),
+                        _perkRow(Icons.photo_library,
+                            'Unlimited Portfolio Work Photos', Colors.blue),
                         const SizedBox(height: 8),
-                        _perkRow(Icons.analytics, 'Real-Time Insights & Analytics', Colors.purple),
+                        _perkRow(Icons.analytics,
+                            'Real-Time Insights & Analytics', Colors.purple),
                         const SizedBox(height: 8),
-                        _perkRow(Icons.lock_open, 'Zero Locked Features or Paywalls', Colors.teal),
+                        _perkRow(Icons.lock_open,
+                            'Zero Locked Features or Paywalls', Colors.teal),
                       ],
                     ),
                   ),
@@ -198,13 +227,15 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFD97706),
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
                         elevation: 0,
                       ),
                       onPressed: () => Navigator.pop(ctx),
                       child: const Text(
                         'Start Exploring Dashboard',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 15),
                       ),
                     ),
                   ),
@@ -233,7 +264,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
   }
 
   List<Map<String, dynamic>> get _newRequests => _allRequests
-      .where((r) => (r['status'] ?? '').toString().toLowerCase() == 'requested')
+      .where((r) => ['requested', 'pending', 'assigned']
+          .contains((r['status'] ?? '').toString().toLowerCase()))
       .toList();
 
   List<Map<String, dynamic>> get _activeJobs => _allRequests.where((r) {
@@ -244,17 +276,6 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
   List<Map<String, dynamic>> get _completedJobs => _allRequests
       .where((r) => (r['status'] ?? '').toString().toLowerCase() == 'completed')
       .toList();
-
-  num get _totalEarnings {
-    num total = 0;
-    for (final r in _completedJobs) {
-      final budget = r['estimated_budget'] ?? r['estimatedBudget'] ?? r['budget'];
-      if (budget != null) {
-        total += (num.tryParse(budget.toString()) ?? 0);
-      }
-    }
-    return total;
-  }
 
   Future<void> _updateJobStatus(String requestId, String newStatus) async {
     try {
@@ -290,7 +311,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
       debugPrint('>>> [ProviderDashboardScreen._updateJobStatus] error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to update job status. Please try again.')),
+          const SnackBar(
+              content: Text('Failed to update job status. Please try again.')),
         );
       }
     }
@@ -305,7 +327,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
     if (uid == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Provider Dashboard')),
-        body: const Center(child: Text('Please log in to view provider dashboard.')),
+        body: const Center(
+            child: Text('Please log in to view provider dashboard.')),
       );
     }
 
@@ -327,6 +350,23 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
+          if (MarketplaceCapabilities.workflows) ...[
+            IconButton(
+                tooltip: 'Working hours',
+                icon: const Icon(Icons.access_time),
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => ProviderHoursScreen(
+                            countryCode: _currentUser?.countryCode)))),
+            IconButton(
+                tooltip: 'Jobs and schedules',
+                icon: const Icon(Icons.event_note),
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const WorkManagementScreen())))
+          ],
           // Messages shortcut
           IconButton(
             icon: const Icon(Icons.chat_bubble_outline),
@@ -349,7 +389,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     tooltip: 'Notifications',
                     onPressed: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+                      MaterialPageRoute(
+                          builder: (_) => const NotificationsScreen()),
                     ).then((_) => _loadDashboardData()),
                   ),
                   if (unread > 0)
@@ -362,7 +403,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                           color: Colors.red,
                           shape: BoxShape.circle,
                         ),
-                        constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                        constraints:
+                            const BoxConstraints(minWidth: 16, minHeight: 16),
                         child: Text(
                           unread > 9 ? '9+' : '$unread',
                           style: const TextStyle(
@@ -388,6 +430,7 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
           children: [
             // 1. Profile & Presence Card
             _buildProfilePresenceCard(user, isDark),
+            ProviderTrustCard(trust: _trust),
             const SizedBox(height: 16),
 
             // 2. Metrics & Overview Cards (New, Active, Completed, Earnings, Rating)
@@ -428,193 +471,222 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
     return StreamBuilder<Map<String, dynamic>>(
       stream: _presenceService.watchPresence(uid),
       builder: (context, presenceSnap) {
-        final isOnline = presenceSnap.data?['is_online'] ?? (user?.isOnline ?? true);
-        final lastSeen = presenceSnap.data?['last_seen'] as DateTime? ?? user?.lastSeen;
-        final presenceText = UserModel.formatPresence(isOnline: isOnline, lastSeen: lastSeen);
+        final isOnline =
+            presenceSnap.data?['is_online'] ?? (user?.isOnline ?? true);
+        final lastSeen =
+            presenceSnap.data?['last_seen'] as DateTime? ?? user?.lastSeen;
+        final presenceText =
+            UserModel.formatPresence(isOnline: isOnline, lastSeen: lastSeen);
 
         return Card(
           elevation: 2,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
                 Row(
                   children: [
-                // Avatar with presence badge
-                Stack(
-                  children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
-                      backgroundImage: (user?.photoUrl != null && user!.photoUrl!.isNotEmpty)
-                          ? NetworkImage(user.photoUrl!)
-                          : null,
-                      child: (user?.photoUrl == null || user!.photoUrl!.isEmpty)
-                          ? const Icon(Icons.person, size: 36, color: Colors.grey)
-                          : null,
-                    ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: isOnline ? const Color(0xFF10B981) : Colors.grey,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Theme.of(context).cardTheme.color ?? Colors.white,
-                            width: 2,
+                    // Avatar with presence badge
+                    Stack(
+                      children: [
+                        CircleAvatar(
+                          radius: 30,
+                          backgroundColor: isDark
+                              ? Colors.grey.shade800
+                              : Colors.grey.shade200,
+                          backgroundImage: (user?.photoUrl != null &&
+                                  user!.photoUrl!.isNotEmpty)
+                              ? NetworkImage(user.photoUrl!)
+                              : null,
+                          child: (user?.photoUrl == null ||
+                                  user!.photoUrl!.isEmpty)
+                              ? const Icon(Icons.person,
+                                  size: 36, color: Colors.grey)
+                              : null,
+                        ),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: isOnline
+                                  ? const Color(0xFF10B981)
+                                  : Colors.grey,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Theme.of(context).cardTheme.color ??
+                                    Colors.white,
+                                width: 2,
+                              ),
+                            ),
                           ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(width: 14),
+                    // Name, Category, Presence status
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  user?.name.isNotEmpty == true
+                                      ? user!.name
+                                      : 'Service Provider',
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (user?.isPremiumBadge == true)
+                                const Padding(
+                                  padding: EdgeInsets.only(left: 4),
+                                  child: Icon(Icons.stars,
+                                      color: Color(0xFFD97706), size: 18),
+                                )
+                              else if (user?.isVerifiedBadge == true)
+                                const Padding(
+                                  padding: EdgeInsets.only(left: 4),
+                                  child: Icon(Icons.verified,
+                                      color: Colors.blue, size: 18),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            user?.category?.isNotEmpty == true
+                                ? user!.category!
+                                : 'Service Professional',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF06B6D4),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: isOnline
+                                      ? const Color(0xFF10B981)
+                                      : Colors.grey,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              Text(
+                                presenceText,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isOnline
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                  color: isOnline
+                                      ? const Color(0xFF10B981)
+                                      : Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withAlpha(153),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    // Online/Offline status switch
+                    IconButton(
+                      tooltip: isOnline ? 'Set Offline' : 'Set Online',
+                      icon: Icon(
+                        isOnline ? Icons.toggle_on : Icons.toggle_off,
+                        color: isOnline ? const Color(0xFF10B981) : Colors.grey,
+                        size: 36,
+                      ),
+                      onPressed: () async {
+                        if (isOnline) {
+                          await _presenceService.setOffline(uid);
+                        } else {
+                          await _presenceService.setOnline(uid);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                const Divider(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: () {
+                          if (user != null) {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => EditProfileScreen(
+                                  name: user.name,
+                                  phone: user.phone,
+                                  location: user.location ?? '',
+                                  photoUrl: user.photoUrl,
+                                ),
+                              ),
+                            ).then((_) => _loadDashboardData());
+                          }
+                        },
+                        icon:
+                            const Icon(Icons.photo_library_outlined, size: 16),
+                        label: Text('Portfolio (${user?.images.length ?? 0})',
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: () {
+                          if (user != null) {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    ProviderDetailScreen(provider: user),
+                              ),
+                            ).then((_) => _loadDashboardData());
+                          }
+                        },
+                        icon: const Icon(Icons.visibility_outlined, size: 16),
+                        label: const Text('Public Profile',
+                            style: TextStyle(fontSize: 12)),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(width: 14),
-                // Name, Category, Presence status
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              user?.name.isNotEmpty == true ? user!.name : 'Service Provider',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (user?.isPremiumBadge == true)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 4),
-                              child: Icon(Icons.stars, color: Color(0xFFD97706), size: 18),
-                            )
-                          else if (user?.isVerifiedBadge == true)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 4),
-                              child: Icon(Icons.verified, color: Colors.blue, size: 18),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        user?.category?.isNotEmpty == true
-                            ? user!.category!
-                            : 'Service Professional',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF06B6D4),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            margin: const EdgeInsets.only(right: 6),
-                            decoration: BoxDecoration(
-                              color: isOnline ? const Color(0xFF10B981) : Colors.grey,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          Text(
-                            presenceText,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: isOnline ? FontWeight.w600 : FontWeight.normal,
-                              color: isOnline
-                                  ? const Color(0xFF10B981)
-                                  : Theme.of(context).colorScheme.onSurface.withAlpha(153),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                // Online/Offline status switch
-                IconButton(
-                  tooltip: isOnline ? 'Set Offline' : 'Set Online',
-                  icon: Icon(
-                    isOnline ? Icons.toggle_on : Icons.toggle_off,
-                    color: isOnline ? const Color(0xFF10B981) : Colors.grey,
-                    size: 36,
-                  ),
-                  onPressed: () async {
-                    if (isOnline) {
-                      await _presenceService.setOffline(uid);
-                    } else {
-                      await _presenceService.setOnline(uid);
-                    }
-                  },
-                ),
               ],
             ),
-            const Divider(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: () {
-                      if (user != null) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => EditProfileScreen(
-                              name: user.name,
-                              phone: user.phone,
-                              location: user.location ?? '',
-                              photoUrl: user.photoUrl,
-                            ),
-                          ),
-                        ).then((_) => _loadDashboardData());
-                      }
-                    },
-                    icon: const Icon(Icons.photo_library_outlined, size: 16),
-                    label: Text('Portfolio (${user?.images.length ?? 0})', style: const TextStyle(fontSize: 12)),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: () {
-                      if (user != null) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ProviderDetailScreen(provider: user),
-                          ),
-                        ).then((_) => _loadDashboardData());
-                      }
-                    },
-                    icon: const Icon(Icons.visibility_outlined, size: 16),
-                    label: const Text('Public Profile', style: TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
-  },
-);
   }
 
   /// Metric cards grid showing New Requests, Active Jobs, Completed Jobs, and Ratings.
@@ -629,8 +701,11 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                 title: 'New Requests',
                 value: '${_newRequests.length}',
                 icon: Icons.notifications_active_outlined,
-                accentColor: _newRequests.isNotEmpty ? const Color(0xFFF59E0B) : Colors.grey,
-                subtitle: _newRequests.isNotEmpty ? 'Action needed' : 'Up to date',
+                accentColor: _newRequests.isNotEmpty
+                    ? const Color(0xFFF59E0B)
+                    : Colors.grey,
+                subtitle:
+                    _newRequests.isNotEmpty ? 'Action needed' : 'Up to date',
                 onTap: () => _tabController.animateTo(0),
               ),
             ),
@@ -676,7 +751,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => ProviderDetailScreen(provider: _currentUser!),
+                        builder: (_) =>
+                            ProviderDetailScreen(provider: _currentUser!),
                       ),
                     );
                   }
@@ -715,7 +791,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
               children: [
                 Text(
                   title,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 Icon(icon, color: accentColor, size: 20),
               ],
@@ -745,8 +822,13 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
 
   /// Earnings and Subscription Plan Banner.
   Widget _buildEarningsAndPlanBanner(UserModel? user, bool isDark) {
-    final currency = user?.subscriptionCurrency ?? 'UGX';
-    final earnings = _totalEarnings;
+    final estimates = ProviderBusinessMetrics.fromRequests(_allRequests);
+    final estimateText = [
+      ...estimates.estimates.entries
+          .map((e) => MarketplaceFormat.money(e.value, e.key)),
+      if (estimates.missingCurrency > 0)
+        '${estimates.missingCurrency} estimates have no recorded currency'
+    ].join(' / ');
     final planName = (user?.effectivePlan ?? 'basic').toUpperCase();
 
     return Container(
@@ -776,11 +858,12 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'Total Revenue from Jobs',
+                'Estimated Budgets for Completed Jobs',
                 style: TextStyle(color: Colors.white70, fontSize: 13),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                 decoration: BoxDecoration(
                   color: Colors.white.withAlpha(50),
                   borderRadius: BorderRadius.circular(12),
@@ -798,7 +881,7 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
           ),
           const SizedBox(height: 6),
           Text(
-            '$currency ${earnings.toStringAsFixed(0)}',
+            estimateText.isEmpty ? 'No recorded estimates' : estimateText,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 26,
@@ -811,7 +894,7 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
               Expanded(
                 child: Text(
                   user?.isSubscriptionActive == true
-                      ? 'Subscription active & verified'
+                      ? 'Subscription active'
                       : 'Upgrade to Verified or Premium for top ranking',
                   style: const TextStyle(color: Colors.white, fontSize: 12),
                 ),
@@ -820,14 +903,17 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.white,
                   foregroundColor: const Color(0xFF0284C7),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
                 ),
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const ProviderPlanScreen()),
                 ).then((_) => _loadDashboardData()),
-                child: const Text('Manage Plan', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: const Text('Manage Plan',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -864,7 +950,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
           TabBar(
             controller: _tabController,
             labelColor: const Color(0xFF06B6D4),
-            unselectedLabelColor: Theme.of(context).colorScheme.onSurface.withAlpha(153),
+            unselectedLabelColor:
+                Theme.of(context).colorScheme.onSurface.withAlpha(153),
             indicatorColor: const Color(0xFF06B6D4),
             tabs: [
               Tab(text: 'New (${_newRequests.length})'),
@@ -877,7 +964,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
             child: TabBarView(
               controller: _tabController,
               children: [
-                _buildRequestsList(_newRequests, 'No new hire requests at the moment.'),
+                _buildRequestsList(
+                    _newRequests, 'No new hire requests at the moment.'),
                 _buildRequestsList(_activeJobs, 'No active jobs in progress.'),
                 _buildRequestsList(_completedJobs, 'No completed jobs yet.'),
               ],
@@ -888,7 +976,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
     );
   }
 
-  Widget _buildRequestsList(List<Map<String, dynamic>> items, String emptyMessage) {
+  Widget _buildRequestsList(
+      List<Map<String, dynamic>> items, String emptyMessage) {
     if (items.isEmpty) {
       return Center(
         child: Padding(
@@ -922,17 +1011,44 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
       itemBuilder: (context, index) {
         final req = items[index];
         final id = (req['id'] ?? '').toString();
-        final clientName = (req['client_name'] ?? req['clientName'] ?? 'Customer').toString();
-        final clientId = (req['client_id'] ?? req['clientId'] ?? req['customer_id'] ?? '').toString();
-        final service = (req['service_needed'] ?? req['serviceNeeded'] ?? req['title'] ?? 'Service Request').toString();
-        final location = (req['location'] ?? req['address'] ?? req['city'] ?? '').toString();
+        final clientName =
+            (req['client_name'] ?? req['clientName'] ?? 'Customer').toString();
+        final clientId =
+            (req['client_id'] ?? req['clientId'] ?? req['customer_id'] ?? '')
+                .toString();
+        final service = (req['service_needed'] ??
+                req['serviceNeeded'] ??
+                req['title'] ??
+                'Service Request')
+            .toString();
+        final location =
+            (req['location'] ?? req['address'] ?? req['city'] ?? '').toString();
         final status = (req['status'] ?? 'requested').toString().toLowerCase();
-        final budget = req['estimated_budget'] ?? req['estimatedBudget'] ?? req['budget'];
+        final budget =
+            req['estimated_budget'] ?? req['estimatedBudget'] ?? req['budget'];
         final notes = (req['notes'] ?? req['description'] ?? '').toString();
 
+        if (MarketplaceCapabilities.workflows &&
+            req['managed_workflow'] == true) {
+          return Card(
+              child: ListTile(
+                  title: Text(service),
+                  subtitle: Text('$status - $location'),
+                  trailing: const Icon(Icons.event_note),
+                  onTap: () async {
+                    await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => WorkDetailScreen(
+                                jobId:
+                                    (req['job_id'] ?? req['id']).toString())));
+                    await _loadDashboardData();
+                  }));
+        }
         return Card(
           elevation: 1,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -944,7 +1060,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     Expanded(
                       child: Text(
                         service,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 15),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -954,9 +1071,12 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    const Icon(Icons.person_outline, size: 16, color: Colors.grey),
+                    const Icon(Icons.person_outline,
+                        size: 16, color: Colors.grey),
                     const SizedBox(width: 4),
-                    Text(clientName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                    Text(clientName,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w500)),
                     if (budget != null) ...[
                       const Spacer(),
                       Text(
@@ -974,14 +1094,18 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                   const SizedBox(height: 4),
                   Row(
                     children: [
-                      const Icon(Icons.location_on_outlined, size: 16, color: Colors.grey),
+                      const Icon(Icons.location_on_outlined,
+                          size: 16, color: Colors.grey),
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
                           location,
                           style: TextStyle(
                             fontSize: 12,
-                            color: Theme.of(context).colorScheme.onSurface.withAlpha(153),
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withAlpha(153),
                           ),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -998,7 +1122,10 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     style: TextStyle(
                       fontSize: 12,
                       fontStyle: FontStyle.italic,
-                      color: Theme.of(context).colorScheme.onSurface.withAlpha(160),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withAlpha(160),
                     ),
                   ),
                 ],
@@ -1013,11 +1140,13 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                         icon: const Icon(Icons.chat_bubble_outline, size: 16),
                         label: const Text('Chat'),
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
                           textStyle: const TextStyle(fontSize: 12),
                         ),
                         onPressed: () {
-                          final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+                          final currentUid =
+                              FirebaseAuth.instance.currentUser?.uid ?? '';
                           Navigator.push(
                             context,
                             MaterialPageRoute(
@@ -1036,7 +1165,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.red,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
                           textStyle: const TextStyle(fontSize: 12),
                         ),
                         onPressed: () => _updateJobStatus(id, 'declined'),
@@ -1047,8 +1177,10 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF06B6D4),
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 6),
+                          textStyle: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         onPressed: () => _updateJobStatus(id, 'accepted'),
                         child: const Text('Accept'),
@@ -1058,8 +1190,10 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF06B6D4),
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 6),
+                          textStyle: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         onPressed: () => _updateJobStatus(id, 'in_progress'),
                         child: const Text('Start Job'),
@@ -1069,8 +1203,10 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF10B981),
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 6),
+                          textStyle: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         onPressed: () => _updateJobStatus(id, 'completed'),
                         child: const Text('Mark Completed'),
@@ -1127,8 +1263,11 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
-      child: Text(label, style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.bold)),
+      decoration:
+          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Text(label,
+          style:
+              TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.bold)),
     );
   }
 
@@ -1149,7 +1288,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => ProviderDetailScreen(provider: _currentUser!),
+                    builder: (_) =>
+                        ProviderDetailScreen(provider: _currentUser!),
                   ),
                 ),
                 child: const Text('View All'),
@@ -1199,13 +1339,16 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                           (r.customerName != null && r.customerName!.isNotEmpty)
                               ? r.customerName!
                               : 'Client',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 14),
                         ),
                         Row(
                           children: List.generate(
                             5,
                             (starIndex) => Icon(
-                              starIndex < r.rating.floor() ? Icons.star : Icons.star_border,
+                              starIndex < r.rating.floor()
+                                  ? Icons.star
+                                  : Icons.star_border,
                               color: Colors.amber,
                               size: 16,
                             ),
@@ -1219,7 +1362,10 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                         r.comment!,
                         style: TextStyle(
                           fontSize: 13,
-                          color: Theme.of(context).colorScheme.onSurface.withAlpha(200),
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withAlpha(200),
                         ),
                       ),
                     ],
@@ -1242,7 +1388,9 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
         color: isDark ? Colors.grey.shade900 : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isPremium ? const Color(0xFFD97706).withAlpha(80) : Colors.grey.withAlpha(50),
+          color: isPremium
+              ? const Color(0xFFD97706).withAlpha(80)
+              : Colors.grey.withAlpha(50),
           width: isPremium ? 1.5 : 1,
         ),
       ),
@@ -1347,7 +1495,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
               ),
               child: Column(
                 children: [
-                  const Icon(Icons.lock_outline, size: 36, color: Color(0xFFD97706)),
+                  const Icon(Icons.lock_outline,
+                      size: 36, color: Color(0xFFD97706)),
                   const SizedBox(height: 8),
                   const Text(
                     'Analytics Dashboard is Locked',
@@ -1359,7 +1508,10 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurface.withAlpha(180),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withAlpha(180),
                       height: 1.3,
                     ),
                   ),
@@ -1368,17 +1520,21 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFFD97706),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
                     ),
                     onPressed: () {
                       Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => const ProviderPlanScreen()),
+                        MaterialPageRoute(
+                            builder: (_) => const ProviderPlanScreen()),
                       );
                     },
                     icon: const Icon(Icons.stars, size: 18),
-                    label: const Text('Upgrade to Premium', style: TextStyle(fontWeight: FontWeight.bold)),
+                    label: const Text('Upgrade to Premium',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
@@ -1411,7 +1567,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
             children: [
               Text(
                 title,
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                style:
+                    const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                 overflow: TextOverflow.ellipsis,
               ),
               Icon(icon, size: 16, color: color),
@@ -1420,12 +1577,15 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
           const SizedBox(height: 6),
           Text(
             value,
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: color),
+            style: TextStyle(
+                fontSize: 18, fontWeight: FontWeight.bold, color: color),
           ),
           const SizedBox(height: 2),
           Text(
             change,
-            style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurface.withAlpha(140)),
+            style: TextStyle(
+                fontSize: 10,
+                color: Theme.of(context).colorScheme.onSurface.withAlpha(140)),
           ),
         ],
       ),
@@ -1441,7 +1601,9 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
         color: isDark ? Colors.grey.shade900 : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isPremium ? const Color(0xFF06B6D4).withAlpha(80) : Colors.grey.withAlpha(50),
+          color: isPremium
+              ? const Color(0xFF06B6D4).withAlpha(80)
+              : Colors.grey.withAlpha(50),
           width: isPremium ? 1.5 : 1,
         ),
       ),
@@ -1454,7 +1616,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
             children: [
               const Row(
                 children: [
-                  Icon(Icons.campaign_outlined, color: Color(0xFF06B6D4), size: 22),
+                  Icon(Icons.campaign_outlined,
+                      color: Color(0xFF06B6D4), size: 22),
                   SizedBox(width: 8),
                   Text(
                     'Promotional & Growth Tools',
@@ -1487,28 +1650,32 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
               icon: Icons.stars,
               iconColor: const Color(0xFFD97706),
               title: 'Golden Pro Badge',
-              subtitle: 'Displayed across search cards, explore listings, and profile.',
+              subtitle:
+                  'Displayed across search cards, explore listings, and profile.',
             ),
             const Divider(height: 16),
             _buildPromoFeatureRow(
               icon: Icons.trending_up,
               iconColor: const Color(0xFF10B981),
               title: 'Priority Search Ranking',
-              subtitle: 'Placed at the top of client search and category results.',
+              subtitle:
+                  'Placed at the top of client search and category results.',
             ),
             const Divider(height: 16),
             _buildPromoFeatureRow(
               icon: Icons.star_border,
               iconColor: const Color(0xFF06B6D4),
               title: 'Featured Explore Placement',
-              subtitle: 'Highlighted prominently in the top featured providers banner.',
+              subtitle:
+                  'Highlighted prominently in the top featured providers banner.',
             ),
             const Divider(height: 16),
             _buildPromoFeatureRow(
               icon: Icons.all_inclusive,
               iconColor: const Color(0xFF8B5CF6),
               title: 'Unlimited Services Listing',
-              subtitle: 'Add as many specialized services and skills as you need.',
+              subtitle:
+                  'Add as many specialized services and skills as you need.',
             ),
           ] else ...[
             Container(
@@ -1516,11 +1683,13 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
               decoration: BoxDecoration(
                 color: const Color(0xFF06B6D4).withAlpha(15),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF06B6D4).withAlpha(40)),
+                border:
+                    Border.all(color: const Color(0xFF06B6D4).withAlpha(40)),
               ),
               child: Column(
                 children: [
-                  const Icon(Icons.campaign_outlined, size: 36, color: Color(0xFF06B6D4)),
+                  const Icon(Icons.campaign_outlined,
+                      size: 36, color: Color(0xFF06B6D4)),
                   const SizedBox(height: 8),
                   const Text(
                     'Promotional Tools (Premium Only)',
@@ -1532,7 +1701,10 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurface.withAlpha(180),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withAlpha(180),
                       height: 1.3,
                     ),
                   ),
@@ -1541,17 +1713,21 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF06B6D4),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10)),
                     ),
                     onPressed: () {
                       Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => const ProviderPlanScreen()),
+                        MaterialPageRoute(
+                            builder: (_) => const ProviderPlanScreen()),
                       );
                     },
                     icon: const Icon(Icons.stars, size: 18),
-                    label: const Text('Unlock with Premium', style: TextStyle(fontWeight: FontWeight.bold)),
+                    label: const Text('Unlock with Premium',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
@@ -1586,7 +1762,8 @@ class _ProviderDashboardScreenState extends State<ProviderDashboardScreen>
             children: [
               Text(
                 title,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
               const SizedBox(height: 2),
               Text(

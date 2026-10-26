@@ -2,326 +2,293 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:geocoding/geocoding.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/config/country_config.dart';
 import '../models/country_profile.dart';
 import 'location_service.dart';
 
-/// The origin source of a country detection signal.
-enum DetectionSource {
-  gps,
-  ipGeo,
-  systemLocale,
-  cachedPreference,
-  fallback,
-}
+enum DetectionSource { gps, ipGeo, systemLocale, cachedPreference, fallback }
 
-/// A structured snapshot of a detected country signal.
 @immutable
 class DetectionSignal {
   final String countryCode;
   final String? countryName;
   final String? city;
   final String? region;
+  final String? district;
+  final String? neighborhood;
   final DetectionSource source;
   final double confidence;
   final DateTime detectedAt;
-
-  const DetectionSignal({
-    required this.countryCode,
-    this.countryName,
-    this.city,
-    this.region,
-    required this.source,
-    required this.confidence,
-    required this.detectedAt,
-  });
-
+  const DetectionSignal(
+      {required this.countryCode,
+      this.countryName,
+      this.city,
+      this.region,
+      this.district,
+      this.neighborhood,
+      required this.source,
+      required this.confidence,
+      required this.detectedAt});
+  String get areaLabel => [neighborhood, city, district, region]
+      .whereType<String>()
+      .where((v) => v.trim().isNotEmpty)
+      .toSet()
+      .join(', ');
   Map<String, dynamic> toMap() => {
         'country_code': countryCode,
         'country_name': countryName,
         'city': city,
         'region': region,
+        'district': district,
+        'neighborhood': neighborhood,
         'source': source.name,
         'confidence': confidence,
-        'detected_at': detectedAt.toIso8601String(),
+        'detected_at': detectedAt.toIso8601String()
       };
+  factory DetectionSignal.fromMap(Map<String, dynamic> m) => DetectionSignal(
+      countryCode: (m['country_code'] ?? '').toString().trim().toUpperCase(),
+      countryName: m['country_name']?.toString(),
+      city: m['city']?.toString(),
+      region: m['region']?.toString(),
+      district: m['district']?.toString(),
+      neighborhood: m['neighborhood']?.toString(),
+      source: DetectionSource.values.firstWhere((s) => s.name == m['source'],
+          orElse: () => DetectionSource.cachedPreference),
+      confidence: (m['confidence'] as num?)?.toDouble() ?? 0,
+      detectedAt: DateTime.tryParse(m['detected_at']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0));
+}
 
-  factory DetectionSignal.fromMap(Map<String, dynamic> map) {
-    DetectionSource parseSource(String? s) {
-      for (final src in DetectionSource.values) {
-        if (src.name == s) return src;
+/// GPS wins; IP supplies country context, never service-radius coordinates.
+/// Discovery country is independent of the billing/display fallback country.
+class CountryDetectionService extends ChangeNotifier {
+  static final CountryDetectionService _instance = CountryDetectionService._();
+  factory CountryDetectionService() => _instance;
+  CountryDetectionService._() : this._withDependencies();
+  CountryDetectionService.forTesting(
+      {LocationService? locationService,
+      http.Client? client,
+      Future<List<Placemark>> Function(double, double)? geocode,
+      String? Function()? localeCountry,
+      DateTime Function()? clock})
+      : this._withDependencies(
+            locationService: locationService,
+            client: client,
+            geocode: geocode,
+            localeCountry: localeCountry,
+            clock: clock);
+  CountryDetectionService._withDependencies(
+      {LocationService? locationService,
+      http.Client? client,
+      Future<List<Placemark>> Function(double, double)? geocode,
+      String? Function()? localeCountry,
+      DateTime Function()? clock})
+      : _location = locationService ?? LocationService(),
+        _http = client ?? http.Client(),
+        _geocode = geocode ?? placemarkFromCoordinates,
+        _localeCountry = localeCountry ??
+            (() => PlatformDispatcher.instance.locale.countryCode),
+        _clock = clock ?? DateTime.now {
+    _ready = _loadCache();
+  }
+  final LocationService _location;
+  final http.Client _http;
+  final Future<List<Placemark>> Function(double, double) _geocode;
+  final String? Function() _localeCountry;
+  final DateTime Function() _clock;
+  late final Future<void> _ready;
+  Future<DetectionSignal>? _pending;
+  DetectionSignal? _latest;
+  DetectionSignal? _lastGps;
+  Position? _position;
+  bool _disposed = false;
+  bool get isDetecting => _pending != null;
+  DetectionSignal? get latestSignal => _latest;
+  CountryProfile get detectedCountry =>
+      CountryConfig.getCountry(detectedCountryCode);
+  String get detectedCountryCode => _latest?.countryCode ?? '';
+  String? get detectedCity => _latest?.city;
+  String? get detectedRegion => _latest?.region;
+  Position? get currentPosition =>
+      LocationService.usable(_position, now: _clock()) ? _position : null;
+  static String? cleanCode(String? value) {
+    final code = value?.trim().toUpperCase();
+    return code != null && RegExp(r'^[A-Z]{2}$').hasMatch(code) ? code : null;
+  }
+
+  bool _recent(DetectionSignal? s, Duration age) {
+    if (s == null) return false;
+    final elapsed = _clock().difference(s.detectedAt);
+    return !elapsed.isNegative && elapsed <= age;
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _loadCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final gpsRaw = prefs.getString('findipro_last_gps_signal');
+      if (gpsRaw != null) {
+        final gps = DetectionSignal.fromMap(
+            Map<String, dynamic>.from(jsonDecode(gpsRaw) as Map));
+        if (gps.source == DetectionSource.gps &&
+            _recent(gps, const Duration(hours: 24))) {
+          _lastGps = gps;
+        }
       }
-      return DetectionSource.fallback;
-    }
+      final raw = prefs.getString('findipro_location_signal_v2');
+      if (raw != null) {
+        final s = DetectionSignal.fromMap(
+            Map<String, dynamic>.from(jsonDecode(raw) as Map));
+        if (cleanCode(s.countryCode) != null &&
+            _recent(s, const Duration(hours: 24))) {
+          _latest = s;
+        }
+      } else {
+        final code =
+            cleanCode(prefs.getString('findipro_detected_country_code'));
+        final at = DateTime.tryParse(
+            prefs.getString('findipro_detected_at_timestamp') ?? '');
+        if (code != null && at != null) {
+          final s = DetectionSignal(
+              countryCode: code,
+              source: DetectionSource.cachedPreference,
+              confidence: 0.4,
+              detectedAt: at);
+          if (_recent(s, const Duration(hours: 24))) _latest = s;
+        }
+      }
+    } catch (_) {/* Corrupt cache cannot choose a market. */}
+    _notify();
+  }
 
-    return DetectionSignal(
-      countryCode: (map['country_code'] ?? 'UG').toString().toUpperCase(),
-      countryName: map['country_name']?.toString(),
-      city: map['city']?.toString(),
-      region: map['region']?.toString(),
-      source: parseSource(map['source']?.toString()),
-      confidence: (map['confidence'] as num?)?.toDouble() ?? 0.5,
-      detectedAt: DateTime.tryParse(map['detected_at']?.toString() ?? '') ?? DateTime.now(),
-    );
+  Future<DetectionSignal> detectCountry(
+      {bool forceRefresh = false, bool requestPermission = true}) {
+    if (_pending != null) return _pending!;
+    _pending = _detect(forceRefresh, requestPermission).whenComplete(() {
+      _pending = null;
+      _notify();
+    });
+    _notify();
+    return _pending!;
+  }
+
+  Future<DetectionSignal> _detect(
+      bool forceRefresh, bool requestPermission) async {
+    await _ready;
+    if (!forceRefresh && _recent(_latest, const Duration(minutes: 5))) {
+      return _latest!;
+    }
+    _position = null;
+    final position = await _location.getCurrentLocation(
+        forceRefresh: forceRefresh, requestPermission: requestPermission);
+    if (position != null) {
+      final gps = await describePosition(position);
+      if (gps != null) {
+        _position = position;
+        return _apply(gps);
+      }
+    }
+    final ip = await _detectIp();
+    // VPN/roaming IP cannot override recent GPS evidence. Without that evidence,
+    // IP is tentative country context, never proof of exact proximity.
+    if (ip != null &&
+        !(_lastGps != null &&
+            _recent(_lastGps, const Duration(hours: 6)) &&
+            ip.countryCode != _lastGps!.countryCode)) {
+      return _apply(ip);
+    }
+    if (_recent(_latest, const Duration(hours: 24))) return _latest!;
+    final locale = cleanCode(_localeCountry());
+    if (locale != null && CountryConfig.isSupported(locale)) {
+      return _apply(DetectionSignal(
+          countryCode: locale,
+          source: DetectionSource.systemLocale,
+          confidence: 0.3,
+          detectedAt: _clock()));
+    }
+    return _apply(DetectionSignal(
+        countryCode: '',
+        source: DetectionSource.fallback,
+        confidence: 0,
+        detectedAt: _clock()));
+  }
+
+  /// Describe a captured provider base without moving the saved business base.
+  Future<DetectionSignal?> describePosition(Position position) async {
+    if (!LocationService.usable(position, now: _clock())) return null;
+    try {
+      final places = await _geocode(position.latitude, position.longitude)
+          .timeout(const Duration(seconds: 4));
+      for (final place in places) {
+        final code = cleanCode(place.isoCountryCode);
+        if (code == null) continue;
+        String? text(String? v) =>
+            v?.trim().isNotEmpty == true ? v!.trim() : null;
+        return DetectionSignal(
+            countryCode: code,
+            countryName: text(place.country),
+            neighborhood: text(place.subLocality),
+            city: text(place.locality) ?? text(place.subAdministrativeArea),
+            region: text(place.administrativeArea),
+            district: text(place.subAdministrativeArea),
+            source: DetectionSource.gps,
+            confidence: 0.95,
+            detectedAt: _clock());
+      }
+    } catch (_) {/* Rural/offline geocoding may be unavailable. */}
+    return null;
+  }
+
+  Future<DetectionSignal?> _detectIp() async {
+    try {
+      final res = await _http
+          .get(Uri.parse('https://ipapi.co/json/'))
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) return null;
+      final m = jsonDecode(res.body);
+      if (m is! Map || m['error'] == true) return null;
+      final code = cleanCode(m['country_code']?.toString());
+      if (code == null) return null;
+      return DetectionSignal(
+          countryCode: code,
+          countryName: m['country_name']?.toString(),
+          city: m['city']?.toString(),
+          region: m['region']?.toString(),
+          source: DetectionSource.ipGeo,
+          confidence: 0.6,
+          detectedAt: _clock());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<DetectionSignal> _apply(DetectionSignal s) async {
+    _latest = s;
+    if (s.source == DetectionSource.gps) _lastGps = s;
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      // Precise customer coordinates are not persisted.
+      await prefs.setString(
+          'findipro_location_signal_v2', jsonEncode(s.toMap()));
+      if (s.source == DetectionSource.gps) {
+        await prefs.setString(
+            'findipro_last_gps_signal', jsonEncode(s.toMap()));
+      }
+    } catch (_) {}
+    return s;
   }
 
   @override
-  String toString() =>
-      'DetectionSignal($countryCode via ${source.name}, confidence: ${(confidence * 100).round()}%, city: $city)';
-}
-
-/// Automated Multi-Signal Country Detection Service for FindiPro Global (Phase 3).
-///
-/// Evaluates location signals hierarchically:
-/// 1. GPS Coordinates + Reverse Geocoding (Highest fidelity, ~0.95 confidence)
-/// 2. IP-derived Geolocation (Network fallback, ~0.80 confidence)
-/// 3. Device System Locale / Region (Platform fallback, ~0.50 confidence)
-/// 4. Local Cached Preference (Historical fallback)
-/// 5. Global Default Baseline ('UG' / Uganda, 100% backward-compatible)
-class CountryDetectionService extends ChangeNotifier {
-  static final CountryDetectionService _instance = CountryDetectionService._internal();
-  factory CountryDetectionService() => _instance;
-
-  static const String _prefKeyDetectedCountry = 'findipro_detected_country_code';
-  static const String _prefKeyDetectedCity = 'findipro_detected_city';
-  static const String _prefKeyDetectedRegion = 'findipro_detected_region';
-  static const String _prefKeyDetectedSource = 'findipro_detected_source';
-  static const String _prefKeyDetectedAt = 'findipro_detected_at_timestamp';
-
-  CountryProfile _detectedCountry = CountryConfig.defaultCountry;
-  DetectionSignal? _latestSignal;
-  bool _isDetecting = false;
-  String? _detectedCity;
-  String? _detectedRegion;
-
-  CountryProfile get detectedCountry => _detectedCountry;
-  String get detectedCountryCode => _detectedCountry.code;
-  DetectionSignal? get latestSignal => _latestSignal;
-  bool get isDetecting => _isDetecting;
-  String? get detectedCity => _detectedCity;
-  String? get detectedRegion => _detectedRegion;
-
-  CountryDetectionService._internal() {
-    _loadCachedDetection();
-  }
-
-  /// Loads cached detection data from SharedPreferences for instantaneous startup.
-  Future<void> _loadCachedDetection() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final cachedCode = prefs.getString(_prefKeyDetectedCountry);
-      if (cachedCode != null && cachedCode.isNotEmpty) {
-        _detectedCountry = CountryConfig.getCountry(cachedCode);
-        _detectedCity = prefs.getString(_prefKeyDetectedCity);
-        _detectedRegion = prefs.getString(_prefKeyDetectedRegion);
-
-        final sourceStr = prefs.getString(_prefKeyDetectedSource) ?? 'cachedPreference';
-        final atStr = prefs.getString(_prefKeyDetectedAt);
-
-        DetectionSource parsedSource = DetectionSource.cachedPreference;
-        for (final s in DetectionSource.values) {
-          if (s.name == sourceStr) {
-            parsedSource = s;
-            break;
-          }
-        }
-
-        _latestSignal = DetectionSignal(
-          countryCode: _detectedCountry.code,
-          countryName: _detectedCountry.name,
-          city: _detectedCity,
-          region: _detectedRegion,
-          source: parsedSource,
-          confidence: 0.60,
-          detectedAt: DateTime.tryParse(atStr ?? '') ?? DateTime.now(),
-        );
-        notifyListeners();
-      }
-    } catch (e) {
-      debugPrint('>>> [CountryDetectionService] Cache load note: $e');
-    }
-  }
-
-  /// Initiates multi-signal country detection in the background.
-  /// Does not block the UI thread.
-  Future<DetectionSignal> detectCountry({bool forceRefresh = false}) async {
-    if (_isDetecting) {
-      return _latestSignal ??
-          DetectionSignal(
-            countryCode: _detectedCountry.code,
-            source: DetectionSource.cachedPreference,
-            confidence: 0.5,
-            detectedAt: DateTime.now(),
-          );
-    }
-
-    _isDetecting = true;
-    notifyListeners();
-
-    try {
-      // 1. SIGNAL 1: GPS Coordinates + Reverse Geocoding
-      final gpsSignal = await _detectViaGps();
-      if (gpsSignal != null && gpsSignal.confidence >= 0.85) {
-        await _applySignal(gpsSignal);
-        return gpsSignal;
-      }
-
-      // 2. SIGNAL 2: IP-based Geolocation
-      final ipSignal = await _detectViaIp();
-      if (ipSignal != null && ipSignal.confidence >= 0.75) {
-        await _applySignal(ipSignal);
-        return ipSignal;
-      }
-
-      // 3. SIGNAL 3: Device System Locale
-      final localeSignal = _detectViaSystemLocale();
-      if (localeSignal != null && CountryConfig.isSupported(localeSignal.countryCode)) {
-        await _applySignal(localeSignal);
-        return localeSignal;
-      }
-
-      // 4. SIGNAL 4: Fallback to existing signal or default Uganda
-      final fallbackSignal = _latestSignal ??
-          DetectionSignal(
-            countryCode: CountryConfig.defaultCountry.code,
-            countryName: CountryConfig.defaultCountry.name,
-            source: DetectionSource.fallback,
-            confidence: 0.20,
-            detectedAt: DateTime.now(),
-          );
-
-      await _applySignal(fallbackSignal);
-      return fallbackSignal;
-    } catch (e) {
-      debugPrint('>>> [CountryDetectionService] Detection error: $e');
-      final fallbackSignal = DetectionSignal(
-        countryCode: CountryConfig.defaultCountry.code,
-        countryName: CountryConfig.defaultCountry.name,
-        source: DetectionSource.fallback,
-        confidence: 0.10,
-        detectedAt: DateTime.now(),
-      );
-      await _applySignal(fallbackSignal);
-      return fallbackSignal;
-    } finally {
-      _isDetecting = false;
-      notifyListeners();
-    }
-  }
-
-  /// Detects country via GPS coordinates and reverse geocoding.
-  Future<DetectionSignal?> _detectViaGps() async {
-    try {
-      final position = await LocationService().getCurrentLocation();
-      if (position == null) return null;
-
-      // Reverse geocode with a 3.5s timeout
-      final placemarks = await placemarkFromCoordinates(
-        position.latitude,
-        position.longitude,
-      ).timeout(const Duration(milliseconds: 3500));
-
-      if (placemarks.isNotEmpty) {
-        final place = placemarks.first;
-        final isoCode = place.isoCountryCode?.trim().toUpperCase();
-
-        if (isoCode != null && isoCode.isNotEmpty && isoCode.length == 2) {
-          debugPrint('>>> [CountryDetectionService] GPS Geocoded: $isoCode (${place.country}), City: ${place.locality}');
-          return DetectionSignal(
-            countryCode: isoCode,
-            countryName: place.country,
-            city: place.locality ?? place.subAdministrativeArea,
-            region: place.administrativeArea,
-            source: DetectionSource.gps,
-            confidence: 0.95,
-            detectedAt: DateTime.now(),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('>>> [CountryDetectionService] GPS detection skipped/failed: $e');
-    }
-    return null;
-  }
-
-  /// Detects country via fast IP geolocation service with strict timeout.
-  Future<DetectionSignal?> _detectViaIp() async {
-    try {
-      final response = await http
-          .get(Uri.parse('https://ipapi.co/json/'))
-          .timeout(const Duration(milliseconds: 3500));
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body) as Map<String, dynamic>;
-        final countryCode = (data['country_code'] ?? '').toString().toUpperCase();
-        final countryName = data['country_name']?.toString();
-        final city = data['city']?.toString();
-        final region = data['region']?.toString();
-
-        if (countryCode.isNotEmpty && countryCode.length == 2) {
-          debugPrint('>>> [CountryDetectionService] IP Geocoded: $countryCode ($countryName), City: $city');
-          return DetectionSignal(
-            countryCode: countryCode,
-            countryName: countryName,
-            city: city,
-            region: region,
-            source: DetectionSource.ipGeo,
-            confidence: 0.80,
-            detectedAt: DateTime.now(),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('>>> [CountryDetectionService] IP detection skipped/failed: $e');
-    }
-    return null;
-  }
-
-  /// Detects country code from the device operating system's locale setting.
-  DetectionSignal? _detectViaSystemLocale() {
-    try {
-      final locale = PlatformDispatcher.instance.locale;
-      final countryCode = locale.countryCode?.trim().toUpperCase();
-
-      if (countryCode != null && countryCode.length == 2) {
-        debugPrint('>>> [CountryDetectionService] System Locale Detected: $countryCode');
-        return DetectionSignal(
-          countryCode: countryCode,
-          source: DetectionSource.systemLocale,
-          confidence: 0.50,
-          detectedAt: DateTime.now(),
-        );
-      }
-    } catch (e) {
-      debugPrint('>>> [CountryDetectionService] System locale check note: $e');
-    }
-    return null;
-  }
-
-  /// Applies a resolved signal, updates state, and persists to local cache.
-  Future<void> _applySignal(DetectionSignal signal) async {
-    _latestSignal = signal;
-    _detectedCountry = CountryConfig.getCountry(signal.countryCode);
-    _detectedCity = signal.city;
-    _detectedRegion = signal.region;
-
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefKeyDetectedCountry, _detectedCountry.code);
-      if (signal.city != null) {
-        await prefs.setString(_prefKeyDetectedCity, signal.city!);
-      }
-      if (signal.region != null) {
-        await prefs.setString(_prefKeyDetectedRegion, signal.region!);
-      }
-      await prefs.setString(_prefKeyDetectedSource, signal.source.name);
-      await prefs.setString(_prefKeyDetectedAt, signal.detectedAt.toIso8601String());
-    } catch (e) {
-      debugPrint('>>> [CountryDetectionService] Prefs save note: $e');
-    }
-
-    notifyListeners();
+  void dispose() {
+    _disposed = true;
+    _http.close();
+    super.dispose();
   }
 }

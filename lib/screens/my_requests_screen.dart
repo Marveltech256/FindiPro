@@ -7,6 +7,8 @@ import '../repositories/review_repository.dart';
 import '../repositories/user_repository.dart';
 import '../widgets/empty_state.dart';
 import 'chat_screen.dart';
+import '../core/config/marketplace_capabilities.dart';
+import 'work/work_management_screen.dart';
 import 'provider/write_review_screen.dart';
 
 class MyRequestsScreen extends StatefulWidget {
@@ -85,12 +87,14 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
         final status = (r['status'] ?? '').toString();
         final requestId = (r['id'] ?? '').toString();
         final sourceTable = (r['source_table'] ?? 'hire_requests').toString();
-        final providerId = (r['provider_id'] ?? r['providerId'] ?? '').toString();
+        final providerId =
+            (r['provider_id'] ?? r['providerId'] ?? '').toString();
         if (status == 'completed' && requestId.isNotEmpty) {
           final isReviewed = await _reviewRepo.hasReviewed(
             customerId: uid,
             jobId: sourceTable == 'jobs' ? requestId : null,
             bookingId: sourceTable == 'bookings' ? requestId : null,
+            hireRequestId: sourceTable == 'hire_requests' ? requestId : null,
             providerId: providerId.isNotEmpty ? providerId : null,
           );
           _reviewedCache[requestId] = isReviewed;
@@ -102,16 +106,36 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
   }
 
   void _showRequestDetails(Map<String, dynamic> request) {
+    if (MarketplaceCapabilities.workflows &&
+        request['managed_workflow'] == true) {
+      Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => WorkDetailScreen(
+                  jobId: (request['job_id'] ?? request['id']).toString())));
+      return;
+    }
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final isProvider = _currentUser?.isProvider == true;
     final requestId = (request['id'] ?? '').toString();
     final sourceTable = (request['source_table'] ?? 'bookings').toString();
-    final clientName = (request['client_name'] ?? request['clientName'] ?? 'Customer').toString();
-    final clientPhone = (request['client_phone'] ?? request['clientPhone'] ?? '').toString();
-    final providerId = (request['provider_id'] ?? request['providerId'] ?? '').toString();
-    final providerName = (request['provider_name'] ?? request['providerName'] ?? 'Provider').toString();
-    final serviceNeeded = (request['service_needed'] ?? request['serviceNeeded'] ?? request['title'] ?? 'Service').toString();
-    final location = (request['location'] ?? request['address'] ?? '').toString();
+    final clientName =
+        (request['client_name'] ?? request['clientName'] ?? 'Customer')
+            .toString();
+    final clientPhone =
+        (request['client_phone'] ?? request['clientPhone'] ?? '').toString();
+    final providerId =
+        (request['provider_id'] ?? request['providerId'] ?? '').toString();
+    final providerName =
+        (request['provider_name'] ?? request['providerName'] ?? 'Provider')
+            .toString();
+    final serviceNeeded = (request['service_needed'] ??
+            request['serviceNeeded'] ??
+            request['title'] ??
+            'Service')
+        .toString();
+    final location =
+        (request['location'] ?? request['address'] ?? '').toString();
     final notes = (request['notes'] ?? request['description'] ?? '').toString();
     final status = (request['status'] ?? 'requested').toString();
     final otherUserId = isProvider
@@ -147,23 +171,28 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                         Expanded(
                           child: Text(
                             serviceNeeded,
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                            style: const TextStyle(
+                                fontSize: 20, fontWeight: FontWeight.w700),
                           ),
                         ),
                         statusChip(status),
                       ],
                     ),
                     const SizedBox(height: 16),
-                    _detailRow(Icons.person_outline, isProvider ? 'Customer' : 'Provider', otherUserName),
+                    _detailRow(Icons.person_outline,
+                        isProvider ? 'Customer' : 'Provider', otherUserName),
                     if (clientPhone.isNotEmpty)
                       _detailRow(Icons.phone_outlined, 'Contact', clientPhone),
                     if (location.isNotEmpty)
-                      _detailRow(Icons.location_on_outlined, 'Location', location),
-                    if (request['requested_date'] != null || request['requestedDate'] != null)
+                      _detailRow(
+                          Icons.location_on_outlined, 'Location', location),
+                    if (request['requested_date'] != null ||
+                        request['requestedDate'] != null)
                       _detailRow(
                         Icons.calendar_today_outlined,
                         'Date',
-                        _formatDate(request['requested_date'] ?? request['requestedDate']),
+                        _formatDate(request['requested_date'] ??
+                            request['requestedDate']),
                       ),
                     if (notes.isNotEmpty)
                       _detailRow(Icons.notes_outlined, 'Notes', notes),
@@ -184,7 +213,9 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                 label: const Text('Accept Request'),
                                 onPressed: () async {
                                   Navigator.pop(context);
-                                  await _repo.updateStatus(requestId, 'accepted', isProviderUpdating: true);
+                                  await _repo.updateStatus(
+                                      requestId, 'accepted',
+                                      isProviderUpdating: true);
                                   setState(() {});
                                 },
                               ),
@@ -192,12 +223,15 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                                style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.red),
                                 icon: const Icon(Icons.close),
                                 label: const Text('Decline'),
                                 onPressed: () async {
                                   Navigator.pop(context);
-                                  await _repo.updateStatus(requestId, 'cancelled', isProviderUpdating: true);
+                                  await _repo.updateStatus(
+                                      requestId, 'cancelled',
+                                      isProviderUpdating: true);
                                   setState(() {});
                                 },
                               ),
@@ -217,7 +251,8 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                             label: const Text('Start Service / In Progress'),
                             onPressed: () async {
                               Navigator.pop(context);
-                              await _repo.updateStatus(requestId, 'in_progress', isProviderUpdating: true);
+                              await _repo.updateStatus(requestId, 'in_progress',
+                                  isProviderUpdating: true);
                               setState(() {});
                             },
                           ),
@@ -235,7 +270,8 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                             label: const Text('Complete Service'),
                             onPressed: () async {
                               Navigator.pop(context);
-                              await _repo.updateStatus(requestId, 'completed', isProviderUpdating: true);
+                              await _repo.updateStatus(requestId, 'completed',
+                                  isProviderUpdating: true);
                               setState(() {});
                             },
                           ),
@@ -259,7 +295,8 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                             onPressed: () async {
                               final nav = Navigator.of(context);
                               nav.pop();
-                              final providerUser = await _userRepo.getUser(providerId);
+                              final providerUser =
+                                  await _userRepo.getUser(providerId);
                               if (providerUser != null) {
                                 final res = await nav.push<bool>(
                                   MaterialPageRoute(
@@ -272,7 +309,9 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                       // foreign key constraints. Only
                                       // set the one that actually matches
                                       // where this request came from.
-                                      jobId: sourceTable == 'jobs' ? requestId : null,
+                                      jobId: sourceTable == 'jobs'
+                                          ? requestId
+                                          : null,
                                       // reviews.booking_id's foreign key
                                       // only accepts real bookings.id
                                       // values -- hire_requests is a
@@ -281,7 +320,9 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                                       // null for that source (the review
                                       // still submits fine unassociated,
                                       // since both columns are nullable).
-                                      bookingId: sourceTable == 'bookings' ? requestId : null,
+                                      bookingId: sourceTable == 'bookings'
+                                          ? requestId
+                                          : null,
                                     ),
                                   ),
                                 );
@@ -307,9 +348,13 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                           child: const Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.check_circle, color: Colors.green, size: 18),
+                              Icon(Icons.check_circle,
+                                  color: Colors.green, size: 18),
                               SizedBox(width: 6),
-                              Text('Reviewed', style: TextStyle(color: Colors.green, fontWeight: FontWeight.w700)),
+                              Text('Reviewed',
+                                  style: TextStyle(
+                                      color: Colors.green,
+                                      fontWeight: FontWeight.w700)),
                             ],
                           ),
                         ),
@@ -362,9 +407,17 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withAlpha(153))),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withAlpha(153))),
                 const SizedBox(height: 2),
-                Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                Text(value,
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w600)),
               ],
             ),
           ),
@@ -400,6 +453,16 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(isProvider ? 'Service Requests' : 'My Requests'),
+        actions: [
+          if (MarketplaceCapabilities.workflows)
+            IconButton(
+                tooltip: 'Jobs, schedules and cases',
+                icon: const Icon(Icons.event_note),
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const WorkManagementScreen())))
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -433,21 +496,32 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (context, i) {
                 final d = docs[i];
-                final clientName = (d['client_name'] ?? d['clientName'] ?? 'Customer').toString();
-                final providerName = (d['provider_name'] ?? d['providerName'] ?? 'Provider').toString();
+                final clientName =
+                    (d['client_name'] ?? d['clientName'] ?? 'Customer')
+                        .toString();
+                final providerName =
+                    (d['provider_name'] ?? d['providerName'] ?? 'Provider')
+                        .toString();
                 final displayName = isProvider ? clientName : providerName;
-                final serviceNeeded = (d['service_needed'] ?? d['serviceNeeded'] ?? d['title'] ?? 'Service').toString();
+                final serviceNeeded = (d['service_needed'] ??
+                        d['serviceNeeded'] ??
+                        d['title'] ??
+                        'Service')
+                    .toString();
                 final status = (d['status'] ?? 'requested').toString();
-                final location = (d['location'] ?? d['address'] ?? '').toString();
+                final location =
+                    (d['location'] ?? d['address'] ?? '').toString();
                 final requestId = (d['id'] ?? '').toString();
                 final isReviewed = _reviewedCache[requestId] == true;
 
                 return Card(
                   child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     title: Text(
                       displayName,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 16),
                     ),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -455,13 +529,20 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                         const SizedBox(height: 4),
                         Text(
                           serviceNeeded,
-                          style: const TextStyle(color: Color(0xFF06B6D4), fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                              color: Color(0xFF06B6D4),
+                              fontWeight: FontWeight.w600),
                         ),
                         if (location.isNotEmpty) ...[
                           const SizedBox(height: 2),
                           Text(
                             location,
-                            style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withAlpha(153), fontSize: 12),
+                            style: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withAlpha(153),
+                                fontSize: 12),
                           ),
                         ],
                         if (!isProvider && status == 'completed') ...[
@@ -469,16 +550,26 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
                           isReviewed
                               ? const Row(
                                   children: [
-                                    Icon(Icons.check_circle, color: Colors.green, size: 14),
+                                    Icon(Icons.check_circle,
+                                        color: Colors.green, size: 14),
                                     SizedBox(width: 4),
-                                    Text('Reviewed', style: TextStyle(color: Colors.green, fontSize: 12, fontWeight: FontWeight.w700)),
+                                    Text('Reviewed',
+                                        style: TextStyle(
+                                            color: Colors.green,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700)),
                                   ],
                                 )
                               : Row(
                                   children: [
-                                    Icon(Icons.star, color: Colors.amber, size: 14),
+                                    Icon(Icons.star,
+                                        color: Colors.amber, size: 14),
                                     const SizedBox(width: 4),
-                                    Text('Rate Provider', style: TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.w700)),
+                                    Text('Rate Provider',
+                                        style: TextStyle(
+                                            color: Colors.amber,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700)),
                                   ],
                                 ),
                         ],

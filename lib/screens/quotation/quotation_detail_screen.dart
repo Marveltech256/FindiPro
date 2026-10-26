@@ -1,9 +1,13 @@
+import '../../core/config/marketplace_capabilities.dart';
+import '../hire/request_hire_screen.dart';
+import '../../core/widgets/account_session_guard.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../models/quotation_model.dart';
+import '../../services/review_eligibility.dart';
 import '../../models/user_model.dart';
 import '../../repositories/quotation_repository.dart';
 import '../../repositories/user_repository.dart';
@@ -24,7 +28,8 @@ class QuotationDetailScreen extends StatefulWidget {
   State<QuotationDetailScreen> createState() => _QuotationDetailScreenState();
 }
 
-class _QuotationDetailScreenState extends State<QuotationDetailScreen> {
+class _QuotationDetailScreenState extends State<QuotationDetailScreen>
+    with AccountSessionGuard<QuotationDetailScreen> {
   final _repo = QuotationRepository();
   final _userRepo = UserRepository();
   QuotationModel? _quotation;
@@ -52,12 +57,31 @@ class _QuotationDetailScreenState extends State<QuotationDetailScreen> {
 
   bool get _isClient {
     if (_currentUserId == null || _quotation == null) return false;
-    return _currentUserId == _quotation!.clientId;
+    return ReviewEligibility.same(_quotation!.clientId, _currentUserId!);
   }
 
   bool get _isProvider {
     if (_currentUserId == null || _quotation == null) return false;
-    return _currentUserId == _quotation!.providerId;
+    return ReviewEligibility.same(_quotation!.providerId, _currentUserId!);
+  }
+
+  Future<void> _bookAccepted(QuotationModel q) async {
+    final provider = await _userRepo.getUser(q.providerId);
+    if (!mounted || !sessionActive) return;
+    if (provider == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Provider could not be loaded. Please retry.')));
+      return;
+    }
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => RequestHireScreen(
+                provider: provider,
+                acceptedQuotationId: q.id,
+                initialService: q.title,
+                initialDescription: q.description)));
+    await _fetchQuotation();
   }
 
   Future<void> _acceptQuotation() async {
@@ -135,7 +159,8 @@ class _QuotationDetailScreenState extends State<QuotationDetailScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Are you sure you want to decline this quotation? You can specify a reason or request a revision:'),
+            const Text(
+                'Are you sure you want to decline this quotation? You can specify a reason or request a revision:'),
             const SizedBox(height: 12),
             TextField(
               controller: reasonController,
@@ -148,9 +173,13 @@ class _QuotationDetailScreenState extends State<QuotationDetailScreen> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Decline'),
           ),
@@ -226,7 +255,8 @@ Verified through FindiPro Platform
   Future<void> _openChat() async {
     if (_quotation == null || _currentUserId == null) return;
     final otherId = _isClient ? _quotation!.providerId : _quotation!.clientId;
-    final otherName = _isClient ? _quotation!.providerName : _quotation!.clientName;
+    final otherName =
+        _isClient ? _quotation!.providerName : _quotation!.clientName;
 
     UserModel? otherUser;
     try {
@@ -251,7 +281,7 @@ Verified through FindiPro Platform
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildForSession(BuildContext context) {
     final theme = Theme.of(context);
     final currencyFormatter = NumberFormat('#,###', 'en_US');
 
@@ -269,11 +299,14 @@ Verified through FindiPro Platform
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.receipt_long_outlined, size: 64, color: Colors.grey),
+              const Icon(Icons.receipt_long_outlined,
+                  size: 64, color: Colors.grey),
               const SizedBox(height: 16),
-              const Text('Quotation not found', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const Text('Quotation not found',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 12),
-              ElevatedButton(onPressed: _fetchQuotation, child: const Text('Retry')),
+              ElevatedButton(
+                  onPressed: _fetchQuotation, child: const Text('Retry')),
             ],
           ),
         ),
@@ -284,7 +317,8 @@ Verified through FindiPro Platform
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(q.quotationNumber, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text(q.quotationNumber,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         actions: [
           IconButton(
             icon: const Icon(Icons.copy_all),
@@ -321,10 +355,12 @@ Verified through FindiPro Platform
                 children: [
                   // Top Official Document Ribbon
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 14),
                     decoration: const BoxDecoration(
                       color: Color(0xFF0891B2),
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
+                      borderRadius:
+                          BorderRadius.vertical(top: Radius.circular(15)),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -334,23 +370,32 @@ Verified through FindiPro Platform
                           children: [
                             const Text(
                               'SERVICE QUOTATION',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14, letterSpacing: 1.2),
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 14,
+                                  letterSpacing: 1.2),
                             ),
                             Text(
                               q.quotationNumber,
-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                              style: const TextStyle(
+                                  color: Colors.white70, fontSize: 12),
                             ),
                           ],
                         ),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
                           decoration: BoxDecoration(
                             color: q.statusColor,
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
                             q.statusLabel,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11),
                           ),
                         ),
                       ],
@@ -366,7 +411,8 @@ Verified through FindiPro Platform
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (q.providerLogoUrl != null && q.providerLogoUrl!.isNotEmpty) ...[
+                            if (q.providerLogoUrl != null &&
+                                q.providerLogoUrl!.isNotEmpty) ...[
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
                                 child: CachedNetworkImage(
@@ -374,7 +420,10 @@ Verified through FindiPro Platform
                                   width: 48,
                                   height: 48,
                                   fit: BoxFit.cover,
-                                  errorWidget: (_, __, ___) => const Icon(Icons.business, size: 36, color: Color(0xFF06B6D4)),
+                                  errorWidget: (_, __, ___) => const Icon(
+                                      Icons.business,
+                                      size: 36,
+                                      color: Color(0xFF06B6D4)),
                                 ),
                               ),
                               const SizedBox(width: 14),
@@ -388,19 +437,37 @@ Verified through FindiPro Platform
                                       Flexible(
                                         child: Text(
                                           q.providerName,
-                                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 16),
                                         ),
                                       ),
                                       const SizedBox(width: 6),
-                                      const Icon(Icons.verified, size: 16, color: Color(0xFF10B981)),
+                                      const Icon(Icons.verified,
+                                          size: 16, color: Color(0xFF10B981)),
                                     ],
                                   ),
-                                  if (q.providerPhone != null && q.providerPhone!.isNotEmpty)
-                                    Text('Tel: ${q.providerPhone}', style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(160))),
-                                  if (q.providerEmail != null && q.providerEmail!.isNotEmpty)
-                                    Text('Email: ${q.providerEmail}', style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(160))),
-                                  if (q.providerAddress != null && q.providerAddress!.isNotEmpty)
-                                    Text('Address: ${q.providerAddress}', style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(160))),
+                                  if (q.providerPhone != null &&
+                                      q.providerPhone!.isNotEmpty)
+                                    Text('Tel: ${q.providerPhone}',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: theme.colorScheme.onSurface
+                                                .withAlpha(160))),
+                                  if (q.providerEmail != null &&
+                                      q.providerEmail!.isNotEmpty)
+                                    Text('Email: ${q.providerEmail}',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: theme.colorScheme.onSurface
+                                                .withAlpha(160))),
+                                  if (q.providerAddress != null &&
+                                      q.providerAddress!.isNotEmpty)
+                                    Text('Address: ${q.providerAddress}',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: theme.colorScheme.onSurface
+                                                .withAlpha(160))),
                                 ],
                               ),
                             ),
@@ -416,27 +483,57 @@ Verified through FindiPro Platform
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('BILL TO (CLIENT)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                                  const Text('BILL TO (CLIENT)',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.grey)),
                                   const SizedBox(height: 4),
-                                  Text(q.clientName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                  Text(q.clientName,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14)),
                                   if (q.clientPhone != null)
-                                    Text(q.clientPhone!, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(160))),
+                                    Text(q.clientPhone!,
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: theme.colorScheme.onSurface
+                                                .withAlpha(160))),
                                   if (q.clientAddress != null)
-                                    Text(q.clientAddress!, style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(160))),
+                                    Text(q.clientAddress!,
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: theme.colorScheme.onSurface
+                                                .withAlpha(160))),
                                 ],
                               ),
                             ),
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                const Text('ISSUED DATE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                                const Text('ISSUED DATE',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.grey)),
                                 const SizedBox(height: 4),
-                                Text(q.formattedDate, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                Text(q.formattedDate,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13)),
                                 const SizedBox(height: 8),
                                 if (q.formattedValidUntil != null) ...[
-                                  const Text('VALID UNTIL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                                  const Text('VALID UNTIL',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.grey)),
                                   const SizedBox(height: 4),
-                                  Text(q.formattedValidUntil!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFFF59E0B))),
+                                  Text(q.formattedValidUntil!,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                          color: Color(0xFFF59E0B))),
                                 ],
                               ],
                             ),
@@ -455,10 +552,17 @@ Verified through FindiPro Platform
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(q.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                              Text(q.title,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14)),
                               if (q.description.isNotEmpty) ...[
                                 const SizedBox(height: 4),
-                                Text(q.description, style: TextStyle(fontSize: 13, color: theme.colorScheme.onSurface.withAlpha(180))),
+                                Text(q.description,
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: theme.colorScheme.onSurface
+                                            .withAlpha(180))),
                               ],
                             ],
                           ),
@@ -466,8 +570,14 @@ Verified through FindiPro Platform
                         const SizedBox(height: 24),
 
                         // If Uploaded Document / Scan
-                        if (q.isUploadedDocument && q.attachmentUrl != null && q.attachmentUrl!.isNotEmpty) ...[
-                          const Text('ATTACHED QUOTATION DOCUMENT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                        if (q.isUploadedDocument &&
+                            q.attachmentUrl != null &&
+                            q.attachmentUrl!.isNotEmpty) ...[
+                          const Text('ATTACHED QUOTATION DOCUMENT',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.grey)),
                           const SizedBox(height: 8),
                           InkWell(
                             onTap: () => _viewFullAttachment(q.attachmentUrl!),
@@ -482,12 +592,15 @@ Verified through FindiPro Platform
                                 placeholder: (_, __) => Container(
                                   height: 220,
                                   color: Colors.grey.withAlpha(30),
-                                  child: const Center(child: CircularProgressIndicator()),
+                                  child: const Center(
+                                      child: CircularProgressIndicator()),
                                 ),
                                 errorWidget: (_, __, ___) => Container(
                                   height: 120,
                                   color: Colors.grey.withAlpha(30),
-                                  child: const Center(child: Icon(Icons.picture_as_pdf, size: 48, color: Color(0xFF06B6D4))),
+                                  child: const Center(
+                                      child: Icon(Icons.picture_as_pdf,
+                                          size: 48, color: Color(0xFF06B6D4))),
                                 ),
                               ),
                             ),
@@ -495,59 +608,110 @@ Verified through FindiPro Platform
                           const SizedBox(height: 20),
                         ],
 
+                        if (q.estimatedDurationMinutes != null)
+                          Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: Text(
+                                  'Estimated duration: ${q.estimatedDurationMinutes} minutes')),
                         // Standard Items Table (if any)
                         if (q.items.isNotEmpty) ...[
-                          const Text('ITEMIZED BREAKDOWN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                          const Text('ITEMIZED BREAKDOWN',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.grey)),
                           const SizedBox(height: 8),
                           Container(
                             decoration: BoxDecoration(
-                              border: Border.all(color: theme.dividerColor.withAlpha(30)),
+                              border: Border.all(
+                                  color: theme.dividerColor.withAlpha(30)),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Column(
                               children: [
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
                                   decoration: BoxDecoration(
-                                    color: theme.colorScheme.surfaceContainerHighest,
-                                    borderRadius: const BorderRadius.vertical(top: Radius.circular(7)),
+                                    color: theme
+                                        .colorScheme.surfaceContainerHighest,
+                                    borderRadius: const BorderRadius.vertical(
+                                        top: Radius.circular(7)),
                                   ),
                                   child: const Row(
                                     children: [
-                                      Expanded(flex: 3, child: Text('Description', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                                      Expanded(child: Text('Qty', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                                      Expanded(flex: 2, child: Text('Rate', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                                      Expanded(flex: 2, child: Text('Total', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+                                      Expanded(
+                                          flex: 3,
+                                          child: Text('Description',
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 12))),
+                                      Expanded(
+                                          child: Text('Qty',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 12))),
+                                      Expanded(
+                                          flex: 2,
+                                          child: Text('Rate',
+                                              textAlign: TextAlign.right,
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 12))),
+                                      Expanded(
+                                          flex: 2,
+                                          child: Text('Total',
+                                              textAlign: TextAlign.right,
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 12))),
                                     ],
                                   ),
                                 ),
                                 for (int i = 0; i < q.items.length; i++) ...[
                                   Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 10),
                                     child: Row(
                                       children: [
-                                        Expanded(flex: 3, child: Text(q.items[i].description, style: const TextStyle(fontSize: 13))),
-                                        Expanded(child: Text('${q.items[i].quantity}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 13))),
+                                        Expanded(
+                                            flex: 3,
+                                            child: Text(q.items[i].description,
+                                                style: const TextStyle(
+                                                    fontSize: 13))),
+                                        Expanded(
+                                            child: Text(
+                                                '${q.items[i].quantity}',
+                                                textAlign: TextAlign.center,
+                                                style: const TextStyle(
+                                                    fontSize: 13))),
                                         Expanded(
                                           flex: 2,
                                           child: Text(
-                                            currencyFormatter.format(q.items[i].unitPrice),
+                                            currencyFormatter
+                                                .format(q.items[i].unitPrice),
                                             textAlign: TextAlign.right,
-                                            style: const TextStyle(fontSize: 13),
+                                            style:
+                                                const TextStyle(fontSize: 13),
                                           ),
                                         ),
                                         Expanded(
                                           flex: 2,
                                           child: Text(
-                                            currencyFormatter.format(q.items[i].total),
+                                            currencyFormatter
+                                                .format(q.items[i].total),
                                             textAlign: TextAlign.right,
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 13),
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  if (i < q.items.length - 1) const Divider(height: 1),
+                                  if (i < q.items.length - 1)
+                                    const Divider(height: 1),
                                 ],
                               ],
                             ),
@@ -559,7 +723,8 @@ Verified through FindiPro Platform
                         Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerHighest.withAlpha(80),
+                            color: theme.colorScheme.surfaceContainerHighest
+                                .withAlpha(80),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Column(
@@ -567,20 +732,30 @@ Verified through FindiPro Platform
                               _buildRow('Subtotal', q.formattedSubtotal),
                               if (q.tax > 0) ...[
                                 const SizedBox(height: 6),
-                                _buildRow('Tax / VAT', '${q.currency} ${currencyFormatter.format(q.tax)}'),
+                                _buildRow('Tax / VAT',
+                                    '${q.currency} ${currencyFormatter.format(q.tax)}'),
                               ],
                               if (q.discount > 0) ...[
                                 const SizedBox(height: 6),
-                                _buildRow('Discount', '- ${q.currency} ${currencyFormatter.format(q.discount)}', isDiscount: true),
+                                _buildRow('Discount',
+                                    '- ${q.currency} ${currencyFormatter.format(q.discount)}',
+                                    isDiscount: true),
                               ],
                               const Divider(height: 18),
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  const Text('GRAND TOTAL', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                                  const Text('GRAND TOTAL',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 15)),
                                   Text(
                                     q.formattedTotal,
-                                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: Color(0xFF0891B2)),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 18,
+                                        color: Color(0xFF0891B2)),
                                   ),
                                 ],
                               ),
@@ -591,9 +766,18 @@ Verified through FindiPro Platform
                         // Terms / Guarantee Notes
                         if (q.notes != null && q.notes!.isNotEmpty) ...[
                           const SizedBox(height: 20),
-                          const Text('TERMS & PAYMENT CONDITIONS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                          const Text('TERMS & PAYMENT CONDITIONS',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.grey)),
                           const SizedBox(height: 6),
-                          Text(q.notes!, style: TextStyle(fontSize: 12, height: 1.4, color: theme.colorScheme.onSurface.withAlpha(160))),
+                          Text(q.notes!,
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.4,
+                                  color: theme.colorScheme.onSurface
+                                      .withAlpha(160))),
                         ],
 
                         const SizedBox(height: 24),
@@ -602,11 +786,16 @@ Verified through FindiPro Platform
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.shield_outlined, size: 14, color: Color(0xFF06B6D4)),
+                              const Icon(Icons.shield_outlined,
+                                  size: 14, color: Color(0xFF06B6D4)),
                               const SizedBox(width: 6),
                               Text(
                                 'FindiPro Verified Standard Document',
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: theme.colorScheme.onSurface.withAlpha(120)),
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: theme.colorScheme.onSurface
+                                        .withAlpha(120)),
                               ),
                             ],
                           ),
@@ -628,10 +817,12 @@ Verified through FindiPro Platform
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF06B6D4),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   icon: const Icon(Icons.receipt_long),
-                  label: const Text('Prepare & Send Quotation / Invoice', style: TextStyle(fontWeight: FontWeight.bold)),
+                  label: const Text('Prepare & Send Quotation / Invoice',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                   onPressed: () async {
                     final res = await Navigator.push(
                       context,
@@ -653,6 +844,13 @@ Verified through FindiPro Platform
             ],
 
             // Client Action: Accept or Decline
+            if (MarketplaceCapabilities.workflows &&
+                _isClient &&
+                q.isAccepted &&
+                q.jobId == null)
+              ElevatedButton(
+                  onPressed: () => _bookAccepted(q),
+                  child: const Text('Book this service')),
             if (_isClient && q.isSent) ...[
               Row(
                 children: [
@@ -662,7 +860,8 @@ Verified through FindiPro Platform
                         foregroundColor: Colors.redAccent,
                         side: const BorderSide(color: Colors.redAccent),
                         padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       icon: const Icon(Icons.close),
                       label: const Text('Decline'),
@@ -677,12 +876,18 @@ Verified through FindiPro Platform
                         backgroundColor: const Color(0xFF10B981),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       icon: _processingAction
-                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
                           : const Icon(Icons.check_circle_outline),
-                      label: const Text('Accept Quotation', style: TextStyle(fontWeight: FontWeight.bold)),
+                      label: const Text('Accept Quotation',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
                       onPressed: _processingAction ? null : _acceptQuotation,
                     ),
                   ),
@@ -697,9 +902,12 @@ Verified through FindiPro Platform
               height: 48,
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.chat_bubble_outline),
-                label: Text(_isClient ? 'Chat with ${q.providerName}' : 'Chat with ${q.clientName}'),
+                label: Text(_isClient
+                    ? 'Chat with ${q.providerName}'
+                    : 'Chat with ${q.clientName}'),
                 style: OutlinedButton.styleFrom(
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 onPressed: _openChat,
               ),
@@ -722,8 +930,10 @@ Verified through FindiPro Platform
               child: CachedNetworkImage(
                 imageUrl: url,
                 fit: BoxFit.contain,
-                placeholder: (_, __) => const Center(child: CircularProgressIndicator()),
-                errorWidget: (_, __, ___) => const Center(child: Text('Could not load image preview')),
+                placeholder: (_, __) =>
+                    const Center(child: CircularProgressIndicator()),
+                errorWidget: (_, __, ___) =>
+                    const Center(child: Text('Could not load image preview')),
               ),
             ),
           ),

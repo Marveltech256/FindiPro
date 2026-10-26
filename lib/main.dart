@@ -1,5 +1,9 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'services/language_service.dart';
 import 'core/config/supabase_config.dart';
 import 'core/theme/app_theme.dart';
 import 'firebase_options.dart';
@@ -14,14 +18,19 @@ final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
   // Optimize Image and Memory Cache limits for high responsiveness and smooth image persistence
   PaintingBinding.instance.imageCache.maximumSize = 500;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 100 * 1024 * 1024; // 100 MB cache for instant loads
+  PaintingBinding.instance.imageCache.maximumSizeBytes =
+      100 * 1024 * 1024; // 100 MB cache for instant loads
 
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
   };
+  await LanguageService().ready;
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await SupabaseConfig.initialize();
   await PushNotificationService().initialize(navKey: appNavigatorKey);
@@ -70,15 +79,30 @@ class _FindiProAppState extends State<FindiProApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: ThemeService(),
+      listenable: Listenable.merge([ThemeService(), LanguageService()]),
       builder: (context, _) {
         return MaterialApp(
           navigatorKey: appNavigatorKey,
           title: 'FindiPro',
+          locale: LanguageService().currentLocale,
+          supportedLocales:
+              LanguageService.codes.map((c) => Locale(c)).toList(),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: ThemeService().themeMode,
+          builder: (context, child) {
+            if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+              return child ?? const SizedBox.shrink();
+            }
+            // AppBars handle the top inset. Protect route content and controls
+            // from bottom navigation bars and landscape display cutouts.
+            return ColoredBox(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child: SafeArea(top: false, child: child ?? const SizedBox.shrink()),
+            );
+          },
           home: const MainScreen(),
         );
       },

@@ -1,4 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/config/marketplace_capabilities.dart';
+import '../work/business_tools_screen.dart';
 import 'package:flutter/material.dart';
 import '../../core/config/supabase_config.dart';
 import '../../repositories/user_repository.dart';
@@ -9,17 +11,20 @@ import 'admin_payments_screen.dart';
 import 'admin_reviews_screen.dart';
 import 'admin_services_screen.dart';
 import 'admin_users_screen.dart';
+import 'admin_add_provider_screen.dart';
 import 'verification_requests_screen.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
-  const AdminDashboardScreen({super.key});
+  const AdminDashboardScreen({super.key, this.service, this.checkAccess});
+  final AdminService? service;
+  final Future<bool> Function()? checkAccess;
 
   @override
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
-  final AdminService _adminService = AdminService();
+  late final AdminService _adminService;
   final UserRepository _userRepo = UserRepository();
   AdminMetrics? _metrics;
   bool _loading = true;
@@ -28,10 +33,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    _adminService = widget.service ?? AdminService();
     _checkAccessAndLoad();
   }
 
   Future<void> _checkAccessAndLoad() async {
+    if (widget.checkAccess != null) {
+      final allowed = await widget.checkAccess!();
+      if (!mounted || !allowed) return;
+      setState(() => _authorized = true);
+      await _loadMetrics();
+      return;
+    }
     final firebaseUser = FirebaseAuth.instance.currentUser;
     if (firebaseUser == null) {
       if (mounted) Navigator.of(context).maybePop();
@@ -39,7 +52,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
 
     final userModel = await _userRepo.getUser(firebaseUser.uid);
-    final isAdmin = userModel != null && (userModel.isAdmin || userModel.role == 'admin');
+    final isAdmin =
+        userModel != null && (userModel.isAdmin || userModel.role == 'admin');
 
     if (!isAdmin) {
       if (mounted) {
@@ -75,6 +89,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _addProvider() async {
+    await Navigator.push<bool>(context, MaterialPageRoute(
+      builder: (_) => AdminAddProviderScreen(service: _adminService)));
+    if (mounted) await _loadMetrics();
   }
 
   Widget _metricCard(String label, String value, IconData icon, Color color) {
@@ -118,7 +138,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _tile(BuildContext context, String title, IconData icon, VoidCallback onTap, {String? badge}) {
+  Widget _tile(
+      BuildContext context, String title, IconData icon, VoidCallback onTap,
+      {String? badge}) {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: ListTile(
@@ -137,7 +159,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 ),
                 child: Text(
                   badge,
-                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold),
                 ),
               ),
             const Icon(Icons.chevron_right),
@@ -163,13 +188,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   .limit(20);
               return List<Map<String, dynamic>>.from(res);
             } catch (_) {
-              return <Map<String, dynamic>>[];
+              rethrow;
             }
           }(),
           builder: (context, snapshot) {
-            if (!snapshot.hasData) return const Center(child: CircularProgressIndicator.adaptive());
+            if (snapshot.hasError) {
+              return const Text('Unable to load reports. Please retry.');
+            }
+            if (!snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator.adaptive());
+            }
             final reports = snapshot.data!;
-            if (reports.isEmpty) return const Text('No user reports submitted yet.');
+            if (reports.isEmpty) {
+              return const Text('No user reports submitted yet.');
+            }
             return SizedBox(
               width: double.maxFinite,
               height: 250,
@@ -178,7 +210,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 itemBuilder: (context, i) {
                   final r = reports[i];
                   return ListTile(
-                    title: Text((r['reason'] ?? r['title'] ?? 'Report').toString()),
+                    onTap: () async {
+                      await _reviewReport(r);
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                    title: Text(
+                        (r['reason'] ?? r['title'] ?? 'Report').toString()),
                     subtitle: Text((r['status'] ?? 'pending').toString()),
                   );
                 },
@@ -187,10 +224,110 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           },
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close')),
         ],
       ),
     );
+  }
+
+  Future<void> _reviewReport(Map<String, dynamic> report) async {
+    final previous = (report['status'] ?? 'pending').toString();
+    final terminal = !['pending', 'investigating'].contains(previous);
+    String next = previous == 'pending' ? 'investigating' : 'resolved';
+    String notes = report['action_taken']?.toString() ?? '';
+    bool saving = false;
+    await showDialog<void>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+            builder: (ctx, update) => AlertDialog(
+                  title: Text(report['reason']?.toString() ?? 'Report'),
+                  content: SizedBox(
+                      width: 420,
+                      child: SingleChildScrollView(
+                          child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(report['details']?.toString() ??
+                                'No additional details'),
+                            const SizedBox(height: 12),
+                            Text('Status: $previous'),
+                            if (report['job_id'] != null)
+                              Text('Job: ${report['job_id']}'),
+                            if (report['booking_id'] != null)
+                              Text('Booking: ${report['booking_id']}'),
+                            if (report['hire_request_id'] != null)
+                              Text('Request: ${report['hire_request_id']}'),
+                            if (!terminal)
+                              DropdownButtonFormField<String>(
+                                  initialValue: next,
+                                  items: [
+                                    if (previous == 'pending')
+                                      const DropdownMenuItem(
+                                          value: 'investigating',
+                                          child: Text('Investigating')),
+                                    const DropdownMenuItem(
+                                        value: 'resolved',
+                                        child: Text('Resolved')),
+                                    const DropdownMenuItem(
+                                        value: 'dismissed',
+                                        child: Text('Dismissed')),
+                                  ],
+                                  onChanged: saving
+                                      ? null
+                                      : (v) {
+                                          if (v != null) update(() => next = v);
+                                        }),
+                            TextFormField(
+                                initialValue: notes,
+                                onChanged: (value) => notes = value,
+                                readOnly: terminal || saving,
+                                maxLength: 5000,
+                                maxLines: 3,
+                                decoration: const InputDecoration(
+                                    labelText:
+                                        'Review notes and action taken')),
+                          ]))),
+                  actions: [
+                    TextButton(
+                        onPressed: saving ? null : () => Navigator.pop(dialog),
+                        child: const Text('Close')),
+                    if (!terminal)
+                      ElevatedButton(
+                          onPressed: saving
+                              ? null
+                              : () async {
+                                  if (notes.trim().length < 10) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                            content: Text(
+                                                'Add at least 10 characters of review notes.')));
+                                    return;
+                                  }
+                                  update(() => saving = true);
+                                  try {
+                                    await _adminService.resolveReport(
+                                        report['id'].toString(), next,
+                                        expectedStatus: previous,
+                                        actionTaken: notes);
+                                    if (dialog.mounted) Navigator.pop(dialog);
+                                  } catch (_) {
+                                    if (ctx.mounted) {
+                                      update(() => saving = false);
+                                    }
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(const SnackBar(
+                                              content: Text(
+                                                  'Could not save. Refresh the report and retry.')));
+                                    }
+                                  }
+                                },
+                          child: Text(saving ? 'Saving...' : 'Save review')),
+                  ],
+                )));
   }
 
   @override
@@ -205,6 +342,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       appBar: AppBar(
         title: const Text('Admin Dashboard'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.person_add_alt_1),
+            tooltip: 'Add Service Provider',
+            onPressed: _addProvider,
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: _loadMetrics,
@@ -224,13 +366,37 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('Add a service provider',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 6),
+                    const Text('Create their account and invite them to start using FindiPro.'),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _addProvider,
+                      icon: const Icon(Icons.person_add_alt_1),
+                      label: const Text('Add Service Provider'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
             const Text(
               'Platform Overview',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
             if (_loading)
-              const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+              const Center(
+                  child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: CircularProgressIndicator()))
             else if (_metrics != null)
               GridView.count(
                 shrinkWrap: true,
@@ -240,16 +406,38 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 mainAxisSpacing: 10,
                 childAspectRatio: 1.5,
                 children: [
-                  _metricCard('Total Users', '${_metrics!.totalUsers}', Icons.people_outline, const Color(0xFF06B6D4)),
-                  _metricCard('Customers', '${_metrics!.customers}', Icons.person_outline, Colors.blue),
-                  _metricCard('Providers', '${_metrics!.providers}', Icons.storefront_outlined, Colors.purple),
-                  _metricCard('Verified Providers', '${_metrics!.verifiedProviders}', Icons.verified_outlined, Colors.blueAccent),
-                  _metricCard('Premium Providers', '${_metrics!.premiumProviders}', Icons.stars_outlined, const Color(0xFFD97706)),
-                  _metricCard('Pending Verifications', '${_metrics!.pendingVerifications}', Icons.pending_actions, Colors.orange),
-                  _metricCard('Active Jobs', '${_metrics!.activeJobs}', Icons.work_outline, Colors.green),
-                  _metricCard('Completed Jobs', '${_metrics!.completedJobs}', Icons.task_alt, Colors.teal),
-                  _metricCard('Total Reviews', '${_metrics!.totalReviews}', Icons.star_half_outlined, Colors.amber),
-                  _metricCard('Active Subscriptions', '${_metrics!.activeSubscriptions}', Icons.card_membership, Colors.indigo),
+                  _metricCard('Total Users', '${_metrics!.totalUsers}',
+                      Icons.people_outline, const Color(0xFF06B6D4)),
+                  _metricCard('Customers', '${_metrics!.customers}',
+                      Icons.person_outline, Colors.blue),
+                  _metricCard('Providers', '${_metrics!.providers}',
+                      Icons.storefront_outlined, Colors.purple),
+                  _metricCard(
+                      'Verified Providers',
+                      '${_metrics!.verifiedProviders}',
+                      Icons.verified_outlined,
+                      Colors.blueAccent),
+                  _metricCard(
+                      'Premium Providers',
+                      '${_metrics!.premiumProviders}',
+                      Icons.stars_outlined,
+                      const Color(0xFFD97706)),
+                  _metricCard(
+                      'Pending Verifications',
+                      '${_metrics!.pendingVerifications}',
+                      Icons.pending_actions,
+                      Colors.orange),
+                  _metricCard('Active Jobs', '${_metrics!.activeJobs}',
+                      Icons.work_outline, Colors.green),
+                  _metricCard('Completed Jobs', '${_metrics!.completedJobs}',
+                      Icons.task_alt, Colors.teal),
+                  _metricCard('Total Reviews', '${_metrics!.totalReviews}',
+                      Icons.star_half_outlined, Colors.amber),
+                  _metricCard(
+                      'Active Subscriptions',
+                      '${_metrics!.activeSubscriptions}',
+                      Icons.card_membership,
+                      Colors.indigo),
                 ],
               ),
             const SizedBox(height: 24),
@@ -259,34 +447,76 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ),
             const SizedBox(height: 12),
             _tile(context, 'All Users', Icons.people_outline, () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminUsersScreen()));
+              Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const AdminUsersScreen()));
             }),
-            _tile(context, 'Providers & Businesses', Icons.storefront_outlined, () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminUsersScreen(filterRole: 'provider')));
+            _tile(context, 'Providers & Businesses', Icons.storefront_outlined,
+                () {
+              Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) =>
+                          const AdminUsersScreen(filterRole: 'provider')));
             }),
             _tile(
               context,
               'Provider Verification Requests',
               Icons.verified_user_outlined,
               () async {
-                await Navigator.push(context, MaterialPageRoute(builder: (_) => const VerificationRequestsScreen()));
+                await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const VerificationRequestsScreen()));
                 _loadMetrics();
               },
-              badge: _metrics != null && _metrics!.pendingVerifications > 0 ? '${_metrics!.pendingVerifications}' : null,
+              badge: _metrics != null && _metrics!.pendingVerifications > 0
+                  ? '${_metrics!.pendingVerifications}'
+                  : null,
             ),
             _tile(context, 'Hire Requests & Jobs', Icons.work_outline, () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminJobsScreen())).then((_) => _loadMetrics());
+              Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const AdminJobsScreen()))
+                  .then((_) => _loadMetrics());
             }),
             _tile(context, 'Services Management', Icons.build_outlined, () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminServicesScreen()));
+              Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const AdminServicesScreen()));
             }),
             _tile(context, 'Reviews Moderation', Icons.star_half_outlined, () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminReviewsScreen())).then((_) => _loadMetrics());
+              Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const AdminReviewsScreen()))
+                  .then((_) => _loadMetrics());
             }),
-            _tile(context, 'Payments & Subscriptions', Icons.payments_outlined, () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPaymentsScreen())).then((_) => _loadMetrics());
+            _tile(context, 'Payments & Subscriptions', Icons.payments_outlined,
+                () {
+              Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const AdminPaymentsScreen()))
+                  .then((_) => _loadMetrics());
             }),
-            _tile(context, 'Reports & Disputes', Icons.flag_outlined, () => _showReportsDialog(context)),
+            if (MarketplaceCapabilities.workflows)
+              _tile(
+                  context,
+                  'Country operations & cases',
+                  Icons.public,
+                  () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const CountryOperationsScreen()))),
+            _tile(context, 'Reports & Disputes', Icons.flag_outlined,
+                () => _showReportsDialog(context)),
+            const SizedBox(height: 24),
+            const Text('Admin Settings',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            _tile(context, 'Add Service Provider', Icons.person_add_alt_1, _addProvider),
           ],
         ),
       ),

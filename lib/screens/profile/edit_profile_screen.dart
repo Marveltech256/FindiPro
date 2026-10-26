@@ -1,4 +1,5 @@
-import 'dart:io';
+import '../../core/widgets/picked_file_image.dart';
+import '../../core/platform/platform_file.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -6,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 import '../../models/user_model.dart';
 import '../../repositories/user_repository.dart';
 import '../../services/location_service.dart';
+import '../../services/country_detection_service.dart';
+import '../../services/provider_service_area.dart';
 import '../../services/provider_entitlement_service.dart';
 import '../../services/storage_service.dart';
 import '../provider/provider_plan_screen.dart';
@@ -38,6 +41,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final TextEditingController _priceRange;
   late final TextEditingController _skillInput;
 
+  final _serviceRadius = TextEditingController(text: '25');
+  final _serviceAreas = TextEditingController();
+  String? _serviceCountry;
+  String? _savedBase;
   final _userRepo = UserRepository();
   final _storage = StorageService();
   final _picker = ImagePicker();
@@ -95,13 +102,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           _user = u;
           _businessName.text = u.businessName ?? '';
           _about.text = u.about?.isNotEmpty == true ? u.about! : (u.bio ?? '');
-          _yearsExp.text = u.yearsExperience > 0 ? u.yearsExperience.toString() : '';
+          _yearsExp.text =
+              u.yearsExperience > 0 ? u.yearsExperience.toString() : '';
           _priceRange.text = u.priceRange;
           _category = u.category;
           _available = u.available;
           _skills = List<String>.from(u.skills);
           _latitude = u.latitude;
           _longitude = u.longitude;
+          _serviceCountry = u.countryCode;
+          _savedBase = u.location ?? widget.location;
+          _serviceRadius.text = (u.serviceRadiusKm ?? 25).toString();
+          _serviceAreas.text = u.serviceAreas.join(', ');
         });
       }
     }
@@ -109,6 +121,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   @override
   void dispose() {
+    _serviceRadius.dispose();
+    _serviceAreas.dispose();
     _name.dispose();
     _phone.dispose();
     _location.dispose();
@@ -124,7 +138,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     try {
       final picked = await _picker.pickImage(source: ImageSource.gallery);
       if (picked != null && mounted) {
-        setState(() => _newImage = File(picked.path));
+        setState(() => _newImage = fileFromPicker(picked));
       }
     } catch (e) {
       debugPrint('>>> [EditProfileScreen._pickImage] Error: $e');
@@ -134,27 +148,30 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _detectGpsLocation() async {
     setState(() => _detectingLocation = true);
     try {
-      final pos = await _locationService.getCurrentLocation();
-      if (pos != null) {
+      final pos = await _locationService.getCurrentLocation(
+          forceRefresh: true, promptAgain: true);
+      final signal = pos == null
+          ? null
+          : await CountryDetectionService().describePosition(pos);
+      if (!mounted) return;
+      if (pos != null && signal != null) {
         setState(() {
           _latitude = pos.latitude;
           _longitude = pos.longitude;
-          if (_location.text.trim().isEmpty) {
-            _location.text = 'Kampala (GPS Detected)';
-          }
+          _serviceCountry = signal.countryCode;
+          _location.text = signal.areaLabel.isNotEmpty
+              ? signal.areaLabel
+              : (signal.countryName ?? signal.countryCode);
+          _savedBase = _location.text;
         });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('GPS coordinates captured successfully.')),
-          );
-        }
-      } else if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not retrieve GPS coordinates. Please enter location manually.')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Service base captured from your current location.')));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Could not verify your service base. Enter your town, district or complete service address.')));
       }
-    } catch (e) {
-      debugPrint('>>> [EditProfileScreen._detectGpsLocation] Error: $e');
     } finally {
       if (mounted) setState(() => _detectingLocation = false);
     }
@@ -167,7 +184,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final currentImages = user.images;
     final limit = ProviderEntitlementService.getPortfolioImageLimit(user);
 
-    if (!ProviderEntitlementService.canUploadPortfolioImage(user, currentImages.length)) {
+    if (!ProviderEntitlementService.canUploadPortfolioImage(
+        user, currentImages.length)) {
       final planName = user.effectivePlan == 'premium'
           ? 'Premium'
           : (user.effectivePlan == 'verified' ? 'Verified' : 'Basic');
@@ -185,18 +203,25 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.info_outline, color: Color(0xFF06B6D4), size: 26),
+                  const Icon(Icons.info_outline,
+                      color: Color(0xFF06B6D4), size: 26),
                   const SizedBox(width: 10),
                   Text(
                     'Portfolio Limit Reached',
-                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                    style: Theme.of(ctx)
+                        .textTheme
+                        .titleLarge
+                        ?.copyWith(fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
               Text(
                 'Your current $planName plan allows up to $limit portfolio photos. Upgrade your provider plan to upload up to 10 showcase images and unlock priority ranking.',
-                style: TextStyle(fontSize: 14, color: Theme.of(ctx).colorScheme.onSurface.withAlpha(200), height: 1.4),
+                style: TextStyle(
+                    fontSize: 14,
+                    color: Theme.of(ctx).colorScheme.onSurface.withAlpha(200),
+                    height: 1.4),
               ),
               const SizedBox(height: 20),
               SizedBox(
@@ -211,10 +236,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     Navigator.pop(ctx);
                     Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const ProviderPlanScreen()),
+                      MaterialPageRoute(
+                          builder: (_) => const ProviderPlanScreen()),
                     ).then((_) => _loadUser());
                   },
-                  child: const Text('Upgrade Plan', style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: const Text('Upgrade Plan',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
             ],
@@ -230,7 +257,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
       setState(() => _uploadingPortfolio = true);
 
-      final file = File(picked.path);
+      final file = fileFromPicker(picked);
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final uploadPath = '${user.uid}/portfolio_$timestamp.jpg';
 
@@ -317,6 +344,20 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     setState(() => _loading = true);
 
     try {
+      double? serviceRadius;
+      if (_user?.isProvider == true) {
+        serviceRadius = ProviderServiceArea.radius(_serviceRadius.text);
+        if (_location.text.trim() != _savedBase || _serviceCountry == null) {
+          final base = await ProviderServiceArea.resolve(_location.text);
+          if (base == null) {
+            throw StateError(
+                'Could not verify the service base. Include a nearby town/district or use GPS at your service base.');
+          }
+          _latitude = base.latitude;
+          _longitude = base.longitude;
+          _serviceCountry = base.country;
+        }
+      }
       String? photoUrl = widget.photoUrl;
       bool photoFailed = false;
 
@@ -327,7 +368,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             file: _newImage!,
           );
         } catch (e) {
-          debugPrint('>>> [EditProfileScreen] Photo upload failed non-fatally: $e');
+          debugPrint(
+              '>>> [EditProfileScreen] Photo upload failed non-fatally: $e');
           photoFailed = true;
         }
       }
@@ -346,6 +388,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           location: _location.text.trim(),
           latitude: _latitude,
           longitude: _longitude,
+          countryCode: _serviceCountry,
+          serviceRadiusKm: serviceRadius,
+          serviceAreas: ProviderServiceArea.parseAreas(_serviceAreas.text),
           about: _about.text.trim(),
           bio: _about.text.trim(),
           skills: _skills,
@@ -368,7 +413,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       if (photoFailed) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Profile updated successfully, but the photo could not be uploaded.'),
+            content: Text(
+                'Profile updated successfully, but the photo could not be uploaded.'),
           ),
         );
       } else {
@@ -394,10 +440,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final subtleBorder = theme.colorScheme.outline.withAlpha(50);
-    final hasExistingPhoto = widget.photoUrl != null && widget.photoUrl!.isNotEmpty;
+    final hasExistingPhoto =
+        widget.photoUrl != null && widget.photoUrl!.isNotEmpty;
     final isProvider = _user?.isProvider ?? false;
     final portfolioImages = _user?.images ?? [];
-    final imageLimit = _user != null ? ProviderEntitlementService.getPortfolioImageLimit(_user!) : 2;
+    final imageLimit = _user != null
+        ? ProviderEntitlementService.getPortfolioImageLimit(_user!)
+        : 2;
 
     return Scaffold(
       appBar: AppBar(
@@ -419,7 +468,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         width: 100,
                         height: 100,
                         child: _newImage != null
-                            ? Image.file(_newImage!, width: 100, height: 100, fit: BoxFit.cover)
+                            ? PickedFileImage(_newImage!,
+                                width: 100, height: 100, fit: BoxFit.cover)
                             : (hasExistingPhoto
                                 ? Image.network(
                                     widget.photoUrl!,
@@ -427,13 +477,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                     height: 100,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, __, ___) => Container(
-                                      color: theme.colorScheme.surfaceContainerHighest,
-                                      child: const Icon(Icons.person, size: 40, color: Colors.grey),
+                                      color: theme
+                                          .colorScheme.surfaceContainerHighest,
+                                      child: const Icon(Icons.person,
+                                          size: 40, color: Colors.grey),
                                     ),
                                   )
                                 : Container(
-                                    color: theme.colorScheme.surfaceContainerHighest,
-                                    child: const Icon(Icons.person, size: 40, color: Colors.grey),
+                                    color: theme
+                                        .colorScheme.surfaceContainerHighest,
+                                    child: const Icon(Icons.person,
+                                        size: 40, color: Colors.grey),
                                   )),
                       ),
                     ),
@@ -443,7 +497,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         color: Color(0xFF06B6D4),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.camera_alt, color: Colors.white, size: 16),
+                      child: const Icon(Icons.camera_alt,
+                          color: Colors.white, size: 16),
                     ),
                   ],
                 ),
@@ -467,7 +522,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             TextFormField(
               controller: _name,
               decoration: InputDecoration(
-                labelText: isProvider ? 'Contact Person / Provider Name *' : 'Full Name *',
+                labelText: isProvider
+                    ? 'Contact Person / Provider Name *'
+                    : 'Full Name *',
                 prefixIcon: const Icon(Icons.person_outline),
               ),
             ),
@@ -507,7 +564,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       foregroundColor: const Color(0xFF0891B2),
                     ),
                     icon: _detectingLocation
-                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.my_location),
                     tooltip: 'Detect GPS Coordinates',
                     onPressed: _detectingLocation ? null : _detectGpsLocation,
@@ -519,14 +579,39 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
             // Provider-Specific Extended Fields
             if (isProvider) ...[
+              TextFormField(
+                controller: _serviceRadius,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Service radius (km)',
+                    helperText: '1-500 km from your service base',
+                    prefixIcon: Icon(Icons.radar)),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _serviceAreas,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                    labelText: 'Areas served',
+                    helperText:
+                        'Cities, towns, neighborhoods or districts, separated by commas',
+                    prefixIcon: Icon(Icons.map_outlined)),
+              ),
+              const SizedBox(height: 16),
               // Category Dropdown
               DropdownButtonFormField<String>(
-                initialValue: _category != null && _categories.contains(_category) ? _category : null,
+                initialValue:
+                    _category != null && _categories.contains(_category)
+                        ? _category
+                        : null,
                 decoration: const InputDecoration(
                   labelText: 'Primary Service Category *',
                   prefixIcon: Icon(Icons.category_outlined),
                 ),
-                items: _categories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                items: _categories
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
                 onChanged: (v) => setState(() => _category = v),
               ),
               const SizedBox(height: 16),
@@ -539,9 +624,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   border: Border.all(color: subtleBorder),
                 ),
                 child: SwitchListTile.adaptive(
-                  title: const Text('Available for Hire', style: TextStyle(fontWeight: FontWeight.w600)),
+                  title: const Text('Available for Hire',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: Text(
-                    _available ? 'You appear as available in search & discovery' : 'Marked as currently unavailable',
+                    _available
+                        ? 'You appear as available in search & discovery'
+                        : 'Marked as currently unavailable',
                     style: const TextStyle(fontSize: 12),
                   ),
                   value: _available,
@@ -557,7 +645,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 maxLines: 4,
                 decoration: const InputDecoration(
                   labelText: 'About Your Business & Services',
-                  hintText: 'Introduce your expertise, tools, quality guarantee, and work background...',
+                  hintText:
+                      'Introduce your expertise, tools, quality guarantee, and work background...',
                   alignLabelWithHint: true,
                 ),
               ),
@@ -609,8 +698,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       controller: _skillInput,
                       decoration: InputDecoration(
                         hintText: 'Add a specialty (e.g. Pipe Leak Repair)',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
                       ),
                       onSubmitted: (_) => _addSkill(),
                     ),
@@ -620,7 +711,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF06B6D4),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
                     ),
                     onPressed: _addSkill,
                     child: const Text('Add'),
@@ -638,7 +730,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       deleteIcon: const Icon(Icons.close, size: 16),
                       onDeleted: () => _removeSkill(s),
                       backgroundColor: const Color(0xFF06B6D4).withAlpha(25),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
                     );
                   }).toList(),
                 ),
@@ -654,18 +747,24 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     children: [
                       const Text(
                         'Work Portfolio Photos',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                       Text(
                         '${portfolioImages.length}/$imageLimit photos used (${_user?.effectivePlan.toUpperCase()} plan)',
-                        style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(153)),
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: theme.colorScheme.onSurface.withAlpha(153)),
                       ),
                     ],
                   ),
                   OutlinedButton.icon(
                     onPressed: _uploadingPortfolio ? null : _addPortfolioImage,
                     icon: _uploadingPortfolio
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.add_photo_alternate, size: 18),
                     label: const Text('Add Photo'),
                   ),
@@ -683,7 +782,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   child: Center(
                     child: Text(
                       'No portfolio photos uploaded yet. Showcase your work to attract more clients.',
-                      style: TextStyle(color: theme.colorScheme.onSurface.withAlpha(153), fontSize: 13),
+                      style: TextStyle(
+                          color: theme.colorScheme.onSurface.withAlpha(153),
+                          fontSize: 13),
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -710,8 +811,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               errorBuilder: (_, __, ___) => Container(
                                 width: 100,
                                 height: 100,
-                                color: theme.colorScheme.surfaceContainerHighest,
-                                child: const Icon(Icons.broken_image, color: Colors.grey),
+                                color:
+                                    theme.colorScheme.surfaceContainerHighest,
+                                child: const Icon(Icons.broken_image,
+                                    color: Colors.grey),
                               ),
                             ),
                           ),
@@ -724,7 +827,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                 color: Colors.black54,
                                 shape: BoxShape.circle,
                               ),
-                              child: const Icon(Icons.close, size: 16, color: Colors.white),
+                              child: const Icon(Icons.close,
+                                  size: 16, color: Colors.white),
                             ),
                           ),
                         ],
@@ -743,12 +847,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF06B6D4),
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 onPressed: _loading ? null : _save,
                 child: _loading
-                    ? const CircularProgressIndicator.adaptive(backgroundColor: Colors.white)
-                    : const Text('Save Business Profile', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    ? const CircularProgressIndicator.adaptive(
+                        backgroundColor: Colors.white)
+                    : const Text('Save Business Profile',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 16)),
               ),
             ),
             const SizedBox(height: 20),

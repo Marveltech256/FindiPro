@@ -1,0 +1,43 @@
+Subject: Welcome to FindiPro — your free business account is ready
+From: The FindiPro Team <findiprosupport@gmail.com>
+
+Hello Your Business,
+
+Greetings from the FindiPro team!
+
+We recently came across your business and were impressed by what you offer. We believe your business deserves greater visibility and more opportunities to connect with customers looking for genuine, reliable service providers in their area.
+
+That is why we would love to welcome you to FindiPro, a platform designed to connect customers with trusted local businesses and service providers.
+
+Good news! We have already created an account for your business, and listing your business on FindiPro is completely free.
+
+GET STARTED WITH YOUR FINDIPRO ACCOUNT
+
+To access your account and complete your registration, follow these steps:
+
+1. Set up your password
+Use the secure link below to set your password and gain access to your FindiPro account.
+https://findipro-7fe13.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=PREVIEW_ONLY_NOT_A_VALID_CODE
+
+Sign in with: provider@example.com
+
+2. Download the FindiPro app
+Download FindiPro from the Google Play Store using the link below:
+Download FindiPro: https://play.google.com/store/apps/details?id=com.findipro.com
+
+3. Complete your business profile
+Log in to the application, review your account details, and complete your business profile by adding your services and other relevant information. This will help potential customers discover your business on the platform.
+
+You can also use FindiPro online: https://findipro-7fe13.web.app/
+
+NEED ASSISTANCE?
+
+If you have any questions or need help accessing your account or completing your setup, please contact our support team at findiprosupport@gmail.com. We will be happy to assist you.
+
+We are excited to welcome your business to FindiPro and look forward to helping you connect with more potential customers.
+
+Thank you for being part of our growing community!
+
+Kind regards,
+The FindiPro Team
+Connecting People with Trusted Local Services

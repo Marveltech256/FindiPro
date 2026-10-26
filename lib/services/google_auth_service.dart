@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../core/config/supabase_config.dart';
 import '../core/utils/uuid_utils.dart';
+import '../repositories/user_repository.dart';
 
 class GoogleAuthData {
   final UserCredential userCredential;
@@ -23,14 +24,31 @@ class GoogleAuthData {
 
 class GoogleAuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
-  final GoogleSignIn _googleSignIn = GoogleSignIn(
+  late final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: <String>['email', 'profile'],
-    serverClientId: '456209894195-q7rp6q0t6o07f866oeqhmpevgssnv7mt.apps.googleusercontent.com',
+    serverClientId:
+        '456209894195-q7rp6q0t6o07f866oeqhmpevgssnv7mt.apps.googleusercontent.com',
   );
 
   /// Authenticates with Google and extracts user profile info (name, email, photo) for form auto-fill.
   Future<GoogleAuthData?> authenticateWithGoogle() async {
     try {
+      if (kIsWeb) {
+        final provider = GoogleAuthProvider()
+          ..setCustomParameters({'prompt': 'select_account'});
+        final result = await _auth.signInWithPopup(provider);
+        final user = result.user;
+        if (user == null) {
+          throw StateError('Google sign-in did not return an account');
+        }
+        UserRepository.invalidateCache();
+        return GoogleAuthData(
+            userCredential: result,
+            name: user.displayName ?? '',
+            email: user.email ?? '',
+            photoUrl: user.photoURL,
+            uid: user.uid);
+      }
       GoogleSignInAccount? googleUser;
       try {
         await _googleSignIn.signOut().catchError((_) => null);
@@ -38,28 +56,35 @@ class GoogleAuthService {
       } on PlatformException catch (pe) {
         final code = pe.code.toLowerCase();
         final message = (pe.message ?? '').toLowerCase();
-        if (code.contains('cancel') || message.contains('cancel') || code == '12501') {
-          debugPrint('>>> [GoogleAuthService] User cancelled Google account picker.');
+        if (code.contains('cancel') ||
+            message.contains('cancel') ||
+            code == '12501') {
+          debugPrint(
+              '>>> [GoogleAuthService] User cancelled Google account picker.');
           return null;
         }
-        debugPrint('>>> [GoogleAuthService.authenticateWithGoogle] PlatformException (${pe.code}): ${pe.message}, details: ${pe.details}');
+        debugPrint('[GoogleAuthService.authenticateWithGoogle]');
         if (pe.message?.contains('10') == true || pe.code == '10') {
-          throw Exception('Google Sign-in configuration error (code 10). Ensure SHA-1 & package com.findipro.com match Firebase: ${pe.message}');
+          throw Exception(
+              'Google Sign-in configuration error (code 10). Ensure SHA-1 & package com.findipro.com match Firebase: ${pe.message}');
         }
-        throw Exception('Google Sign-in failed [code ${pe.code}]: ${pe.message ?? 'Unknown error'}');
+        throw Exception(
+            'Google Sign-in failed [code ${pe.code}]: ${pe.message ?? 'Unknown error'}');
       } catch (primaryError) {
-        debugPrint('>>> [GoogleAuthService.authenticateWithGoogle] Primary error: $primaryError');
+        debugPrint('[GoogleAuthService.authenticateWithGoogle]');
         throw Exception('Google Sign-in failed: $primaryError');
       }
 
       if (googleUser == null) {
-        debugPrint('>>> [GoogleAuthService.authenticateWithGoogle] User cancelled Google sign-in.');
+        debugPrint(
+            '>>> [GoogleAuthService.authenticateWithGoogle] User cancelled Google sign-in.');
         return null;
       }
 
       final googleAuth = await googleUser.authentication;
       if (googleAuth.idToken == null && googleAuth.accessToken == null) {
-        throw Exception('Could not retrieve security tokens from Google. Please try again.');
+        throw Exception(
+            'Could not retrieve security tokens from Google. Please try again.');
       }
 
       final credential = GoogleAuthProvider.credential(
@@ -68,9 +93,11 @@ class GoogleAuthService {
       );
 
       final result = await _auth.signInWithCredential(credential);
+      UserRepository.invalidateCache();
       final user = result.user;
       if (user == null) {
-        throw Exception('Failed to sign into Firebase with Google credentials.');
+        throw Exception(
+            'Failed to sign into Firebase with Google credentials.');
       }
 
       return GoogleAuthData(
@@ -81,15 +108,22 @@ class GoogleAuthService {
         uid: user.uid,
       );
     } on FirebaseAuthException catch (e) {
-      debugPrint('>>> [GoogleAuthService.authenticateWithGoogle] FirebaseAuthException (${e.code}): ${e.message}');
-      if (e.code == 'operation-not-allowed') {
-        throw Exception('Google Sign-In is disabled in Firebase Console. Please enable Google provider in Authentication.');
-      } else if (e.code == 'account-exists-with-different-credential') {
-        throw Exception('An account already exists with this email using a different sign-in method.');
+      debugPrint('[GoogleAuthService.authenticateWithGoogle]');
+      if (kIsWeb &&
+          ['popup-closed-by-user', 'cancelled-popup-request'].contains(e.code)) {
+        return null;
       }
-      throw Exception(e.message ?? 'Authentication failed with code: ${e.code}');
+      if (e.code == 'operation-not-allowed') {
+        throw Exception(
+            'Google Sign-In is disabled in Firebase Console. Please enable Google provider in Authentication.');
+      } else if (e.code == 'account-exists-with-different-credential') {
+        throw Exception(
+            'An account already exists with this email using a different sign-in method.');
+      }
+      throw Exception(
+          e.message ?? 'Authentication failed with code: ${e.code}');
     } catch (e) {
-      debugPrint('>>> [GoogleAuthService.authenticateWithGoogle] Exception: $e');
+      debugPrint('[GoogleAuthService.authenticateWithGoogle]');
       rethrow;
     }
   }
@@ -108,23 +142,28 @@ class GoogleAuthService {
     if (user == null) return;
 
     final userUuid = UuidUtils.firebaseUidToUuid(user.uid);
-    final isProviderUser = selectedRole == 'provider' || selectedRole == 'technician';
+    final isProviderUser =
+        selectedRole == 'provider' || selectedRole == 'technician';
     final effectiveRole = isProviderUser ? 'provider' : 'customer';
 
     final supabaseProfileData = {
       'id': userUuid,
       'firebase_uid': user.uid,
-      'full_name': authData.name.isNotEmpty ? authData.name : (isProviderUser ? 'Service Provider' : 'Client'),
+      'full_name': authData.name.isNotEmpty
+          ? authData.name
+          : (isProviderUser ? 'Service Provider' : 'Client'),
       'email': authData.email,
-      'phone': phone?.trim().isNotEmpty == true ? phone!.trim() : (user.phoneNumber ?? ''),
+      'phone': phone?.trim().isNotEmpty == true
+          ? phone!.trim()
+          : (user.phoneNumber ?? ''),
       'avatar_url': authData.photoUrl,
       'role': effectiveRole,
       'plan': isProviderUser ? 'premium' : 'basic',
-      'verified': isProviderUser,
-      'is_verified': isProviderUser,
+      'verified': false,
+      'is_verified': false,
       'premium': isProviderUser,
       'is_premium': isProviderUser,
-      'verification_status': isProviderUser ? 'approved' : 'none',
+      'verification_status': 'unverified',
       'subscription_status': 'active',
       'is_online': true,
       'last_seen': DateTime.now().toUtc().toIso8601String(),
@@ -133,9 +172,9 @@ class GoogleAuthService {
 
     try {
       await SupabaseConfig.client.from('profiles').upsert(supabaseProfileData);
-      debugPrint('>>> [GoogleAuthService.syncGoogleUserData] Profiles upsert SUCCESS (role: $effectiveRole)');
+      debugPrint('[GoogleAuthService.syncGoogleUserData]');
     } catch (e) {
-      debugPrint('>>> [GoogleAuthService.syncGoogleUserData] Profiles upsert error: $e');
+      debugPrint('[GoogleAuthService.syncGoogleUserData]');
     }
 
     if (isProviderUser) {
@@ -144,10 +183,13 @@ class GoogleAuthService {
         'user_id': userUuid,
         'firebase_uid': user.uid,
         'uid': user.uid,
-        'full_name': authData.name.isNotEmpty ? authData.name : 'Service Provider',
+        'full_name':
+            authData.name.isNotEmpty ? authData.name : 'Service Provider',
         'business_name': businessName,
         'email': authData.email,
-        'phone': phone?.trim().isNotEmpty == true ? phone!.trim() : (user.phoneNumber ?? ''),
+        'phone': phone?.trim().isNotEmpty == true
+            ? phone!.trim()
+            : (user.phoneNumber ?? ''),
         'role': 'provider',
         'avatar_url': authData.photoUrl,
         'category': category ?? 'General Services',
@@ -156,11 +198,11 @@ class GoogleAuthService {
         'bio': about ?? 'Professional service provider on FindiPro.',
         'available': true,
         'plan': 'premium',
-        'verified': true,
-        'is_verified': true,
+        'verified': false,
+        'is_verified': false,
         'premium': true,
         'is_premium': true,
-        'verification_status': 'approved',
+        'verification_status': 'unverified',
         'subscription_status': 'active',
         'rating': 0,
         'review_count': 0,
@@ -169,9 +211,10 @@ class GoogleAuthService {
 
       try {
         await SupabaseConfig.client.from('providers').upsert(providerData);
-        debugPrint('>>> [GoogleAuthService.syncGoogleUserData] Providers upsert SUCCESS');
+        debugPrint(
+            '>>> [GoogleAuthService.syncGoogleUserData] Providers upsert SUCCESS');
       } catch (e) {
-        debugPrint('>>> [GoogleAuthService.syncGoogleUserData] Providers upsert error: $e');
+        debugPrint('[GoogleAuthService.syncGoogleUserData]');
       }
     }
   }
@@ -188,7 +231,7 @@ class GoogleAuthService {
     try {
       final authData = await authenticateWithGoogle();
       if (authData == null) return null;
-      
+
       await syncGoogleUserData(
         authData: authData,
         selectedRole: selectedRole,
@@ -201,7 +244,7 @@ class GoogleAuthService {
 
       return authData.userCredential;
     } catch (e) {
-      debugPrint('>>> [GoogleAuthService.signUpWithGoogle] Exception: $e');
+      debugPrint('[GoogleAuthService.signUpWithGoogle]');
       rethrow;
     }
   }
@@ -225,9 +268,11 @@ class GoogleAuthService {
             .eq('id', userUuid)
             .maybeSingle();
 
-        if (existing != null && existing['role'] != null && existing['role'].toString().isNotEmpty) {
+        if (existing != null &&
+            existing['role'] != null &&
+            existing['role'].toString().isNotEmpty) {
           existingRole = existing['role'].toString();
-          debugPrint('>>> [GoogleAuthService.signInWithGoogleLoginOnly] Found existing role in profiles: $existingRole');
+          debugPrint('[GoogleAuthService.signInWithGoogleLoginOnly]');
         }
 
         // Also check providers table to prevent a registered provider from being downgraded
@@ -236,12 +281,15 @@ class GoogleAuthService {
             .select('id')
             .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.${user.uid},uid.eq.${user.uid}')
             .maybeSingle();
-        if (prov != null) {
+        if (prov != null &&
+            existingRole != 'admin' &&
+            existingRole != 'deleted') {
           existingRole = 'provider';
-          debugPrint('>>> [GoogleAuthService.signInWithGoogleLoginOnly] Found provider record, setting role: provider');
+          debugPrint(
+              '>>> [GoogleAuthService.signInWithGoogleLoginOnly] Found provider record, setting role: provider');
         }
       } catch (e) {
-        debugPrint('>>> [GoogleAuthService.signInWithGoogleLoginOnly] Role lookup note: $e');
+        debugPrint('[GoogleAuthService.signInWithGoogleLoginOnly]');
       }
 
       // Update presence
@@ -249,7 +297,8 @@ class GoogleAuthService {
         await SupabaseConfig.client.from('profiles').upsert({
           'id': userUuid,
           'firebase_uid': user.uid,
-          'full_name': authData.name.isNotEmpty ? authData.name : 'FindiPro User',
+          'full_name':
+              authData.name.isNotEmpty ? authData.name : 'FindiPro User',
           'email': authData.email,
           'avatar_url': authData.photoUrl,
           'role': existingRole,
@@ -258,12 +307,12 @@ class GoogleAuthService {
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
       } catch (e) {
-        debugPrint('>>> [GoogleAuthService.signInWithGoogleLoginOnly] Presence update error: $e');
+        debugPrint('[GoogleAuthService.signInWithGoogleLoginOnly]');
       }
 
       return authData.userCredential;
     } catch (e) {
-      debugPrint('>>> [GoogleAuthService.signInWithGoogleLoginOnly] Exception: $e');
+      debugPrint('[GoogleAuthService.signInWithGoogleLoginOnly]');
       rethrow;
     }
   }
@@ -285,13 +334,16 @@ class GoogleAuthService {
           .select('role')
           .eq('id', userUuid)
           .maybeSingle();
-      return existing != null && existing['role'] != null && existing['role'].toString().isNotEmpty;
+      return existing != null &&
+          existing['role'] != null &&
+          existing['role'].toString().isNotEmpty;
     } catch (_) {
       return false;
     }
   }
 
-  Future<void> updateRole({required String firebaseUid, required String role}) async {
+  Future<void> updateRole(
+      {required String firebaseUid, required String role}) async {
     final userUuid = UuidUtils.firebaseUidToUuid(firebaseUid);
     final normalized = (role == 'provider') ? 'provider' : 'customer';
     try {
@@ -300,7 +352,7 @@ class GoogleAuthService {
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', userUuid);
     } catch (e) {
-      debugPrint('>>> [GoogleAuthService.updateRole] Error updating role: $e');
+      debugPrint('[GoogleAuthService.updateRole]');
     }
   }
 }

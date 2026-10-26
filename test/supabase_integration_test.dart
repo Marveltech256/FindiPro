@@ -370,7 +370,7 @@ void main() {
         'amount': 10000,
         'status': 'active',
         'started_at': '2026-08-25T00:00:00Z',
-        'expires_at': '2026-09-25T00:00:00Z',
+        'expires_at': DateTime.now().toUtc().add(const Duration(days: 30)).toIso8601String(),
         'auto_renew': true,
         'created_at': '2026-08-25T00:00:00Z',
         'updated_at': '2026-08-25T00:00:00Z',

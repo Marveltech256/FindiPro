@@ -33,7 +33,7 @@ class NotificationRepository {
       'created_at': nowIso,
     };
 
-    debugPrint('>>> [NotificationRepository.createNotification] Sending notification: $payload');
+    debugPrint('[NotificationRepository.createNotification] Creating notification.');
 
     try {
       await _supabase.from('notifications').insert(payload);

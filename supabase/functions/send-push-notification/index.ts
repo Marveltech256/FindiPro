@@ -1,4 +1,5 @@
-import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { authenticate, readJson, rows, adminRequest, rateLimit, HttpError, errorResponse, json, cors } from '../_shared/backend.ts';
+import { authorizeEvent } from '../_shared/push_policy.ts';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -121,166 +122,58 @@ async function getFcmAccessToken(serviceAccount: {
   return cachedAccessToken!;
 }
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   try {
-    const payload = await req.json();
-    const { token, tokens, title, body, data, sound, channel_id } = payload;
-
-    const targetTokens: string[] = [];
-    if (token && typeof token === "string" && token.trim().length > 0) {
-      targetTokens.push(token.trim());
+    const identity = await authenticate(req);
+    await rateLimit('push:actor', identity.sub);
+    const payload = await readJson(req);
+    if (payload.token || payload.tokens || payload.service_account) throw new HttpError(400, 'Client routing credentials are not accepted');
+    const recipientId = String(payload.recipient_id ?? '');
+    if (!/^[0-9a-f-]{36}$/i.test(recipientId)) throw new HttpError(400, 'Invalid recipient');
+    const actors = await rows('profiles', { firebase_uid: 'eq.' + identity.sub });
+    const recipients = await rows('profiles', { id: 'eq.' + recipientId });
+    if (actors.length !== 1 || recipients.length !== 1 || actors[0].is_blocked === true || recipients[0].is_blocked === true) throw new HttpError(403, 'Account unavailable');
+    const actor = actors[0]; const recipient = recipients[0];
+    await rateLimit('push:pair', String(actor.id) + ':' + recipientId, 10);
+    const data = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data as Record<string, unknown> : {};
+    const type = String(data.type ?? '');
+    const kind = type === 'message' ? 'messages' : type.startsWith('quotation_') ? 'quotations' : type === 'review' ? 'reviews' : type === 'verification' ? 'verification_requests' : 'bookings';
+    const reference = String(data.message_id ?? data.quotation_id ?? data.review_id ?? data.request_id ?? data.booking_id ?? data.job_id ?? '');
+    if (!/^[0-9a-f-]{36}$/i.test(reference)) throw new HttpError(400, 'A persisted event reference is required');
+    const events = await rows(kind, { id: 'eq.' + reference });
+    if (events.length !== 1) throw new HttpError(403, 'Event unavailable');
+    const event = { ...events[0] };
+    for (const field of ['sender_id','receiver_id','client_id','customer_id','provider_id']) {
+      if (event[field] === actor.firebase_uid) event[field] = actor.id;
+      if (event[field] === recipient.firebase_uid) event[field] = recipient.id;
     }
-    if (Array.isArray(tokens)) {
-      for (const t of tokens) {
-        if (typeof t === "string" && t.trim().length > 0 && !targetTokens.includes(t.trim())) {
-          targetTokens.push(t.trim());
-        }
-      }
-    }
-
-    if (targetTokens.length === 0) {
-      return new Response(
-        JSON.stringify({ error: "Missing required field: token or tokens" }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // Load Service Account configuration
-    let serviceAccount: { client_email: string; private_key: string; project_id: string } | null = null;
-
-    const rawSaEnv = Deno.env.get("FIREBASE_SERVICE_ACCOUNT") || Deno.env.get("FCM_SERVICE_ACCOUNT_KEY");
-    if (rawSaEnv) {
-      try {
-        serviceAccount = typeof rawSaEnv === "string" ? JSON.parse(rawSaEnv) : rawSaEnv;
-      } catch (e) {
-        console.error("Error parsing FIREBASE_SERVICE_ACCOUNT env:", e);
-      }
-    }
-
-    if (!serviceAccount && payload.service_account) {
-      serviceAccount = payload.service_account;
-    }
-
-    const projectId = serviceAccount?.project_id || Deno.env.get("FIREBASE_PROJECT_ID") || "findipro-7fe13";
-
-    if (!serviceAccount || !serviceAccount.client_email || !serviceAccount.private_key) {
-      console.warn("FIREBASE_SERVICE_ACCOUNT secret not configured in Supabase. Returning informative response.");
-      return new Response(
-        JSON.stringify({
-          error: "FIREBASE_SERVICE_ACCOUNT_NOT_CONFIGURED",
-          message: "Please configure FIREBASE_SERVICE_ACCOUNT in Supabase Edge Function secrets with your Firebase service account JSON.",
-          projectId,
-        }),
-        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
+    authorizeEvent(String(actor.id), recipientId, event, type, actor.role === 'admin');
+    const serviceAccount = JSON.parse(Deno.env.get('FIREBASE_SERVICE_ACCOUNT') ?? Deno.env.get('FCM_SERVICE_ACCOUNT_KEY') ?? '{}');
+    const projectId = Deno.env.get('FIREBASE_PROJECT_ID') ?? 'findipro-7fe13';
+    if (serviceAccount.project_id !== projectId || !serviceAccount.private_key || !serviceAccount.client_email) throw new HttpError(503, 'Push configuration unavailable');
     const accessToken = await getFcmAccessToken(serviceAccount);
-
-    const safeTitle = title || "FindiPro Notification";
-    const safeBody = body || "You have a new message";
-    const safeChannelId = channel_id || "high_importance_channel";
-
-    // Ensure all data map values are strings (FCM HTTP v1 requirement)
-    const stringifiedData: Record<string, string> = {};
-    if (data && typeof data === "object") {
-      for (const [k, v] of Object.entries(data)) {
-        stringifiedData[k] = v !== null && v !== undefined ? String(v) : "";
-      }
-    }
-
-    const results = [];
-    let successCount = 0;
-    let failureCount = 0;
-
-    for (const fcmToken of targetTokens) {
-      const fcmMessage = {
-        message: {
-          token: fcmToken,
-          notification: {
-            title: safeTitle,
-            body: safeBody,
-          },
-          data: {
-            ...stringifiedData,
-            title: safeTitle,
-            body: safeBody,
-            click_action: "FLUTTER_NOTIFICATION_CLICK",
-          },
-          android: {
-            priority: "HIGH",
-            notification: {
-              channel_id: safeChannelId,
-              sound: sound || "default",
-              default_vibrate_timings: true,
-              priority: "PRIORITY_MAX",
-              visibility: "PUBLIC",
-            },
-          },
-          apns: {
-            headers: {
-              "apns-priority": "10",
-            },
-            payload: {
-              aps: {
-                alert: {
-                  title: safeTitle,
-                  body: safeBody,
-                },
-                sound: sound || "default",
-                badge: 1,
-                "content-available": 1,
-              },
-            },
-          },
-        },
-      };
-
-      try {
-        const fcmResponse = await fetch(
-          `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(fcmMessage),
-          }
-        );
-
-        const respText = await fcmResponse.text();
-        if (fcmResponse.ok) {
-          successCount++;
-          results.push({ token: fcmToken, status: "sent", response: JSON.parse(respText) });
-        } else {
-          failureCount++;
-          results.push({ token: fcmToken, status: "failed", statusCode: fcmResponse.status, error: respText });
-        }
-      } catch (err) {
+    const devices = await rows('user_device_tokens', { user_id: 'eq.' + recipientId, is_active: 'eq.true' });
+    const title = type === 'message' ? String(actor.full_name ?? 'FindiPro user') : 'FindiPro update';
+    const body = type === 'message' ? String(event.message ?? event.text ?? '').slice(0, 200) : 'You have a new ' + type.replaceAll('_', ' ') + ' update.';
+    const safeData: Record<string,string> = { type, sender_id: String(actor.firebase_uid), recipient_id: String(recipient.firebase_uid), title, body };
+    for (const key of ['message_id','quotation_id','review_id','request_id','booking_id','job_id']) if (data[key] === reference) safeData[key] = reference;
+    let successCount = 0; let failureCount = 0;
+    for (const device of devices.slice(0, 20)) {
+      if (typeof device.fcm_token !== 'string' || !device.fcm_token) continue;
+      const response = await fetch('https://fcm.googleapis.com/v1/projects/' + projectId + '/messages:send', {
+        method: 'POST', headers: { authorization: 'Bearer ' + accessToken, 'content-type': 'application/json' },
+        body: JSON.stringify({ message: { token: device.fcm_token, notification: { title, body }, data: safeData,
+          android: { priority: 'HIGH', notification: { channel_id: 'high_importance_channel', sound: 'default' } } } }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (response.ok) successCount++;
+      else {
         failureCount++;
-        results.push({ token: fcmToken, status: "error", error: String(err) });
+        if ((await response.text()).includes('UNREGISTERED')) await adminRequest('/rest/v1/user_device_tokens?id=eq.' + encodeURIComponent(String(device.id)), 'PATCH', { is_active: false });
       }
     }
-
-    return new Response(
-      JSON.stringify({
-        success: successCount > 0,
-        successCount,
-        failureCount,
-        results,
-      }),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  } catch (err) {
-    console.error("Push dispatch error:", err);
-    return new Response(
-      JSON.stringify({ error: String(err) }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
-  }
+    return json({ success: successCount > 0, successCount, failureCount });
+  } catch (error) { return errorResponse(error); }
 });

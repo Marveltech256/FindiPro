@@ -4,12 +4,15 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/widgets/findipro_logo.dart';
+import '../core/widgets/language_selector_sheet.dart';
+import '../services/language_service.dart';
 import '../models/user_model.dart';
 import '../services/auth_service.dart';
 import '../services/provider_entitlement_service.dart';
 import '../services/theme_service.dart';
 import 'profile/edit_profile_screen.dart';
 import 'provider/provider_plan_screen.dart';
+import 'admin/admin_add_provider_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final UserModel user;
@@ -69,19 +72,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final message = user.isProvider
         ? 'Hello FindiPro Support, I need assistance with my provider account (${user.name.isNotEmpty ? user.name : user.email}).'
         : 'Hello FindiPro Support, I need assistance with my account.';
-    final whatsappUrl = Uri.parse('https://wa.me/256763294426?text=${Uri.encodeComponent(message)}');
+    final whatsappUrl = Uri.parse(
+        'https://wa.me/256763294426?text=${Uri.encodeComponent(message)}');
 
     try {
       if (await canLaunchUrl(whatsappUrl)) {
         await launchUrl(whatsappUrl, mode: LaunchMode.externalApplication);
       } else {
-        final webFallback = Uri.parse('https://api.whatsapp.com/send?phone=256763294426&text=${Uri.encodeComponent(message)}');
+        final webFallback = Uri.parse(
+            'https://api.whatsapp.com/send?phone=256763294426&text=${Uri.encodeComponent(message)}');
         if (await canLaunchUrl(webFallback)) {
           await launchUrl(webFallback, mode: LaunchMode.externalApplication);
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('WhatsApp is not available on this device. Contact support at +256763294426'),
+              content: Text(
+                  'WhatsApp is not available on this device. Contact support at +256763294426'),
             ),
           );
         }
@@ -90,7 +96,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('WhatsApp is not available on this device. Contact support at +256763294426'),
+            content: Text(
+                'WhatsApp is not available on this device. Contact support at +256763294426'),
           ),
         );
       }
@@ -133,7 +140,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       const Text(
                         'FindiPro',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.bold),
                       ),
                       Text(
                         'Version 1.0.0 (Build 35)',
@@ -179,10 +187,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF06B6D4),
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: const Text('Close',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
             ],
@@ -230,7 +240,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 6),
                 Text(
                   'Compliant with US & EU Consumer Laws • Last updated: August 2026',
-                  style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(140)),
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.onSurface.withAlpha(140)),
                 ),
                 const SizedBox(height: 16),
                 _legalSection(
@@ -272,10 +284,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF06B6D4),
                       foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
                     ),
                     onPressed: () => Navigator.pop(ctx),
-                    child: const Text('I Understand & Agree', style: TextStyle(fontWeight: FontWeight.bold)),
+                    child: const Text('I Understand & Agree',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ),
               ],
@@ -324,7 +338,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 6),
                 Text(
                   'Compliant with EU GDPR & US CCPA/CPRA • Last updated: August 2026',
-                  style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(140)),
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.onSurface.withAlpha(140)),
                 ),
                 const SizedBox(height: 16),
                 _legalSection(
@@ -334,35 +350,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _legalSection(
                   '2. Categories of Personal Information Collected',
                   '• Identifiers: Name, email address, phone number, and unique account ID.\n'
-                  '• Professional & Profile Data: Bio, category/skills, verified tier, and portfolio imagery.\n'
-                  '• Geolocation Data: Approximate and coarse location used solely to calculate distances to nearby professionals.\n'
-                  '• Communications: Direct messages exchanged between clients and service providers.\n'
-                  '• Technical Diagnostics: Device model, operating system version, and crash telemetry.',
+                      '• Professional & Profile Data: Bio, category/skills, verified tier, and portfolio imagery.\n'
+                      '• Geolocation Data: Approximate and coarse location used solely to calculate distances to nearby professionals.\n'
+                      '• Communications: Direct messages exchanged between clients and service providers.\n'
+                      '• Technical Diagnostics: Device model, operating system version, and crash telemetry.',
                 ),
                 _legalSection(
                   '3. Legal Bases for Processing (EU GDPR Art. 6)',
                   'We process personal data strictly under valid legal bases:\n'
-                  '• Contract Performance: Fulfilling account creation, service hire requests, and messaging.\n'
-                  '• Legitimate Interests: Preventing fraud, verifying badges, and maintaining platform security.\n'
-                  '• Legal Compliance: Satisfying accounting, tax, and regulatory obligations.\n'
-                  '• Consent: Location queries and device push notifications (revocable anytime).',
+                      '• Contract Performance: Fulfilling account creation, service hire requests, and messaging.\n'
+                      '• Legitimate Interests: Preventing fraud, verifying badges, and maintaining platform security.\n'
+                      '• Legal Compliance: Satisfying accounting, tax, and regulatory obligations.\n'
+                      '• Consent: Location queries and device push notifications (revocable anytime).',
                 ),
                 _legalSection(
                   '4. European Union (GDPR) Data Subject Rights',
                   'EEA and UK users have explicit statutory rights under Articles 15-22 of the GDPR:\n'
-                  '• Right of Access (Art. 15): View your personal data records.\n'
-                  '• Right to Rectification (Art. 16): Update profile information at any time.\n'
-                  '• Right to Erasure / "To Be Forgotten" (Art. 17): Permanently delete your account and associated data.\n'
-                  '• Right to Restriction & Right to Object (Arts. 18 & 21): Limit or object to certain processing.\n'
-                  '• Right to Data Portability (Art. 20): Export data in machine-readable JSON format.\n'
-                  '• Right to Lodge a Complaint: File a grievance with your local EU Data Protection Authority.',
+                      '• Right of Access (Art. 15): View your personal data records.\n'
+                      '• Right to Rectification (Art. 16): Update profile information at any time.\n'
+                      '• Right to Erasure / "To Be Forgotten" (Art. 17): Permanently delete your account and associated data.\n'
+                      '• Right to Restriction & Right to Object (Arts. 18 & 21): Limit or object to certain processing.\n'
+                      '• Right to Data Portability (Art. 20): Export data in machine-readable JSON format.\n'
+                      '• Right to Lodge a Complaint: File a grievance with your local EU Data Protection Authority.',
                 ),
                 _legalSection(
                   '5. US State Privacy Rights (CCPA / CPRA & CalOPPA)',
                   'For California and US residents:\n'
-                  '• No Sale or Share of Data: FindiPro does NOT sell personal information and does NOT share personal data for cross-context behavioral advertising.\n'
-                  '• Right to Know & Delete: Request disclosure or permanent deletion of data collected in the preceding 12 months.\n'
-                  '• Non-Discrimination: We never deny service or alter rates for exercising privacy rights.',
+                      '• No Sale or Share of Data: FindiPro does NOT sell personal information and does NOT share personal data for cross-context behavioral advertising.\n'
+                      '• Right to Know & Delete: Request disclosure or permanent deletion of data collected in the preceding 12 months.\n'
+                      '• Non-Discrimination: We never deny service or alter rates for exercising privacy rights.',
                 ),
                 _legalSection(
                   '6. Children’s Privacy (COPPA Compliance)',
@@ -383,10 +399,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF06B6D4),
                       foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
                     ),
                     onPressed: () => Navigator.pop(ctx),
-                    child: const Text('I Understand', style: TextStyle(fontWeight: FontWeight.bold)),
+                    child: const Text('I Understand',
+                        style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ),
               ],
@@ -410,7 +428,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       'bio': widget.user.bio ?? '',
       'plan': widget.user.plan,
       'verified': widget.user.verified,
-      'compliance_status': 'Compliant with GDPR Art. 20 (Data Portability) & CCPA Right to Access',
+      'compliance_status':
+          'Compliant with GDPR Art. 20 (Data Portability) & CCPA Right to Access',
     };
     final jsonString = const JsonEncoder.withIndent('  ').convert(dataMap);
 
@@ -441,7 +460,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 16),
               const Row(
                 children: [
-                  Icon(Icons.download_outlined, color: Color(0xFF06B6D4), size: 24),
+                  Icon(Icons.download_outlined,
+                      color: Color(0xFF06B6D4), size: 24),
                   SizedBox(width: 8),
                   Text(
                     'Export Personal Data',
@@ -452,22 +472,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 8),
               Text(
                 'In accordance with EU GDPR (Article 20) and US CCPA/CPRA, here is your portable data record.',
-                style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurface.withAlpha(150)),
+                style: TextStyle(
+                    fontSize: 12,
+                    color: theme.colorScheme.onSurface.withAlpha(150)),
               ),
               const SizedBox(height: 12),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest.withAlpha(120),
+                  color:
+                      theme.colorScheme.surfaceContainerHighest.withAlpha(120),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: theme.colorScheme.outline.withAlpha(50)),
+                  border: Border.all(
+                      color: theme.colorScheme.outline.withAlpha(50)),
                 ),
                 constraints: const BoxConstraints(maxHeight: 220),
                 child: SingleChildScrollView(
                   child: SelectableText(
                     jsonString,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                    style:
+                        const TextStyle(fontFamily: 'monospace', fontSize: 11),
                   ),
                 ),
               ),
@@ -541,7 +566,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) {
         return AlertDialog(
           title: const Text('Log Out'),
-          content: const Text('Are you sure you want to log out of your FindiPro account?'),
+          content: const Text(
+              'Are you sure you want to log out of your FindiPro account?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -583,7 +609,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Text(
                 'This action is permanent and cannot be undone.',
-                style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red),
+                style:
+                    TextStyle(fontWeight: FontWeight.bold, color: Colors.red),
               ),
               SizedBox(height: 8),
               Text(
@@ -649,7 +676,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final user = widget.user;
     final theme = Theme.of(context);
     final themeService = ThemeService();
-    final hasPrioritySupport = ProviderEntitlementService.hasPrioritySupport(user);
+    final hasPrioritySupport =
+        ProviderEntitlementService.hasPrioritySupport(user);
     final subtleBorder = theme.colorScheme.outline.withAlpha(50);
 
     return Scaffold(
@@ -670,6 +698,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
               children: [
+                if (user.isAdmin) ...[
+                  _buildSectionHeader('Admin Settings', Icons.admin_panel_settings_outlined),
+                  const SizedBox(height: 8),
+                  Card(child: ListTile(
+                    leading: const Icon(Icons.person_add_alt_1),
+                    title: const Text('Add Service Provider'),
+                    subtitle: const Text('Manually create a provider account'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push<bool>(context,
+                        MaterialPageRoute(builder: (_) => const AdminAddProviderScreen())),
+                  )),
+                  const SizedBox(height: 24),
+                ],
                 // ==========================================
                 // 1. ACCOUNT SECTION
                 // ==========================================
@@ -690,13 +731,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           children: [
                             CircleAvatar(
                               radius: 28,
-                              backgroundColor: const Color(0xFF06B6D4).withAlpha(30),
-                              backgroundImage: (user.photoUrl != null && user.photoUrl!.isNotEmpty)
+                              backgroundColor:
+                                  const Color(0xFF06B6D4).withAlpha(30),
+                              backgroundImage: (user.photoUrl != null &&
+                                      user.photoUrl!.isNotEmpty)
                                   ? NetworkImage(user.photoUrl!)
                                   : null,
-                              child: (user.photoUrl == null || user.photoUrl!.isEmpty)
+                              child: (user.photoUrl == null ||
+                                      user.photoUrl!.isEmpty)
                                   ? Text(
-                                      user.name.isNotEmpty ? user.name[0].toUpperCase() : 'U',
+                                      user.name.isNotEmpty
+                                          ? user.name[0].toUpperCase()
+                                          : 'U',
                                       style: const TextStyle(
                                         fontSize: 22,
                                         fontWeight: FontWeight.bold,
@@ -714,14 +760,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          user.name.isNotEmpty ? user.name : 'FindiPro User',
-                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                          user.name.isNotEmpty
+                                              ? user.name
+                                              : 'FindiPro User',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 16),
                                         ),
                                       ),
                                       if (user.isPremiumBadge)
-                                        const Icon(Icons.stars, color: Color(0xFFD97706), size: 18)
+                                        const Icon(Icons.stars,
+                                            color: Color(0xFFD97706), size: 18)
                                       else if (user.isVerifiedBadge)
-                                        const Icon(Icons.verified, color: Colors.blue, size: 18),
+                                        const Icon(Icons.verified,
+                                            color: Colors.blue, size: 18),
                                     ],
                                   ),
                                   const SizedBox(height: 2),
@@ -729,25 +781,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     user.email,
                                     style: TextStyle(
                                       fontSize: 13,
-                                      color: theme.colorScheme.onSurface.withAlpha(153),
+                                      color: theme.colorScheme.onSurface
+                                          .withAlpha(153),
                                     ),
                                   ),
                                   const SizedBox(height: 4),
                                   Row(
                                     children: [
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
                                         decoration: BoxDecoration(
                                           color: user.isProvider
-                                              ? const Color(0xFF06B6D4).withAlpha(30)
-                                              : (user.isAdmin ? Colors.red.withAlpha(30) : Colors.grey.withAlpha(30)),
-                                          borderRadius: BorderRadius.circular(6),
+                                              ? const Color(0xFF06B6D4)
+                                                  .withAlpha(30)
+                                              : (user.isAdmin
+                                                  ? Colors.red.withAlpha(30)
+                                                  : Colors.grey.withAlpha(30)),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
                                         ),
                                         child: Text(
                                           user.isAdmin
                                               ? 'Admin'
                                               : (user.isProvider
-                                                  ? (user.category?.isNotEmpty == true
+                                                  ? (user.category
+                                                              ?.isNotEmpty ==
+                                                          true
                                                       ? 'Provider (${user.category})'
                                                       : 'Service Provider')
                                                   : 'Client Account'),
@@ -756,7 +816,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                             fontWeight: FontWeight.bold,
                                             color: user.isProvider
                                                 ? const Color(0xFF0891B2)
-                                                : (user.isAdmin ? Colors.red : theme.colorScheme.onSurface.withAlpha(180)),
+                                                : (user.isAdmin
+                                                    ? Colors.red
+                                                    : theme
+                                                        .colorScheme.onSurface
+                                                        .withAlpha(180)),
                                           ),
                                         ),
                                       ),
@@ -771,9 +835,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.edit_outlined),
-                        title: const Text('Edit Profile', style: TextStyle(fontWeight: FontWeight.w600)),
+                        title: const Text('Edit Profile',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(
-                          user.phone.isNotEmpty ? 'Phone: ${user.phone}' : 'Update name, phone, location & photo',
+                          user.phone.isNotEmpty
+                              ? 'Phone: ${user.phone}'
+                              : 'Update name, phone, location & photo',
                           style: const TextStyle(fontSize: 12),
                         ),
                         trailing: const Icon(Icons.chevron_right),
@@ -798,7 +865,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const Divider(height: 1),
                         ListTile(
                           leading: const Icon(Icons.storefront_outlined),
-                          title: const Text('Provider Plans & Badges', style: TextStyle(fontWeight: FontWeight.w600)),
+                          title: const Text('Provider Plans & Badges',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
                           subtitle: Text(
                             'Current tier: ${user.effectivePlan.toUpperCase()}',
                             style: const TextStyle(fontSize: 12),
@@ -806,7 +874,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => Navigator.push(
                             context,
-                            MaterialPageRoute(builder: (_) => const ProviderPlanScreen()),
+                            MaterialPageRoute(
+                                builder: (_) => const ProviderPlanScreen()),
                           ),
                         ),
                       ],
@@ -828,6 +897,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   child: Column(
                     children: [
+                      ListenableBuilder(
+                          listenable: LanguageService(),
+                          builder: (context, _) => ListTile(
+                              leading: const Icon(Icons.language),
+                              title:
+                                  Text(LanguageService().tr('change_language')),
+                              subtitle: Text(
+                                  LanguageService().currentLanguage.nativeName),
+                              onTap: () =>
+                                  LanguageSelectorSheet.show(context))),
                       // Theme Toggle
                       ListenableBuilder(
                         listenable: themeService,
@@ -836,11 +915,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           return SwitchListTile.adaptive(
                             secondary: Icon(
                               isDark ? Icons.dark_mode : Icons.light_mode,
-                              color: isDark ? Colors.amber : const Color(0xFF06B6D4),
+                              color: isDark
+                                  ? Colors.amber
+                                  : const Color(0xFF06B6D4),
                             ),
-                            title: const Text('Dark Mode', style: TextStyle(fontWeight: FontWeight.w600)),
+                            title: const Text('Dark Mode',
+                                style: TextStyle(fontWeight: FontWeight.w600)),
                             subtitle: Text(
-                              isDark ? 'Dark theme enabled' : 'Light theme enabled',
+                              isDark
+                                  ? 'Dark theme enabled'
+                                  : 'Light theme enabled',
                               style: const TextStyle(fontSize: 12),
                             ),
                             value: isDark,
@@ -855,14 +939,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                         child: Row(
                           children: [
-                            const Icon(Icons.notifications_active_outlined, size: 18, color: Color(0xFF06B6D4)),
+                            const Icon(Icons.notifications_active_outlined,
+                                size: 18, color: Color(0xFF06B6D4)),
                             const SizedBox(width: 8),
                             Text(
                               'Notification Alerts',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.bold,
-                                color: theme.colorScheme.onSurface.withAlpha(180),
+                                color:
+                                    theme.colorScheme.onSurface.withAlpha(180),
                               ),
                             ),
                           ],
@@ -877,7 +963,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SwitchListTile.adaptive(
                           dense: true,
                           title: const Text('Hire & Service Requests'),
-                          subtitle: const Text('New requests, acceptances & updates', style: TextStyle(fontSize: 11)),
+                          subtitle: const Text(
+                              'New requests, acceptances & updates',
+                              style: TextStyle(fontSize: 11)),
                           value: _notifHireRequests,
                           onChanged: (val) {
                             setState(() => _notifHireRequests = val);
@@ -887,7 +975,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SwitchListTile.adaptive(
                           dense: true,
                           title: const Text('Chat Messages'),
-                          subtitle: const Text('Direct incoming messages', style: TextStyle(fontSize: 11)),
+                          subtitle: const Text('Direct incoming messages',
+                              style: TextStyle(fontSize: 11)),
                           value: _notifMessages,
                           onChanged: (val) {
                             setState(() => _notifMessages = val);
@@ -897,7 +986,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SwitchListTile.adaptive(
                           dense: true,
                           title: const Text('Reviews & Ratings'),
-                          subtitle: const Text('Feedback submitted on completed services', style: TextStyle(fontSize: 11)),
+                          subtitle: const Text(
+                              'Feedback submitted on completed services',
+                              style: TextStyle(fontSize: 11)),
                           value: _notifReviews,
                           onChanged: (val) {
                             setState(() => _notifReviews = val);
@@ -907,7 +998,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SwitchListTile.adaptive(
                           dense: true,
                           title: const Text('Account & System Notices'),
-                          subtitle: const Text('Plan status, badges & platform updates', style: TextStyle(fontSize: 11)),
+                          subtitle: const Text(
+                              'Plan status, badges & platform updates',
+                              style: TextStyle(fontSize: 11)),
                           value: _notifAccount,
                           onChanged: (val) {
                             setState(() => _notifAccount = val);
@@ -938,17 +1031,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         leading: const CircleAvatar(
                           radius: 18,
                           backgroundColor: Color(0xFF06B6D4),
-                          child: Icon(Icons.share_outlined, color: Colors.white, size: 20),
+                          child: Icon(Icons.share_outlined,
+                              color: Colors.white, size: 20),
                         ),
-                        title: const Text('Share FindiPro with Friends', style: TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Invite clients and providers to join FindiPro', style: TextStyle(fontSize: 12)),
+                        title: const Text('Share FindiPro with Friends',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text(
+                            'Invite clients and providers to join FindiPro',
+                            style: TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () {
                           Clipboard.setData(const ClipboardData(
-                            text: 'Hey! Check out FindiPro to find and hire verified service professionals in Uganda: https://play.google.com/store/apps/details?id=com.findipro.app',
+                            text:
+                                'Hey! Check out FindiPro to find and hire verified service professionals in Uganda: https://play.google.com/store/apps/details?id=com.findipro.app',
                           ));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('FindiPro invitation link copied to clipboard!')),
+                            const SnackBar(
+                                content: Text(
+                                    'FindiPro invitation link copied to clipboard!')),
                           );
                         },
                       ),
@@ -957,9 +1057,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         leading: const CircleAvatar(
                           radius: 18,
                           backgroundColor: Color(0xFF25D366),
-                          child: Icon(Icons.chat, color: Colors.white, size: 20),
+                          child:
+                              Icon(Icons.chat, color: Colors.white, size: 20),
                         ),
-                        title: const Text('Contact FindiPro Support', style: TextStyle(fontWeight: FontWeight.w600)),
+                        title: const Text('Contact FindiPro Support',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(
                           hasPrioritySupport
                               ? 'WhatsApp Instant Priority Support (+256763294426)'
@@ -968,7 +1070,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         trailing: hasPrioritySupport
                             ? Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
                                 decoration: BoxDecoration(
                                   color: Colors.green.shade100,
                                   borderRadius: BorderRadius.circular(10),
@@ -988,24 +1091,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.info_outline),
-                        title: const Text('About FindiPro', style: TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: const Text('App version, mission & information', style: TextStyle(fontSize: 12)),
+                        title: const Text('About FindiPro',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text(
+                            'App version, mission & information',
+                            style: TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _showAboutDialog,
                       ),
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.description_outlined),
-                        title: const Text('Terms of Service', style: TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Platform guidelines & service terms', style: TextStyle(fontSize: 12)),
+                        title: const Text('Terms of Service',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text(
+                            'Platform guidelines & service terms',
+                            style: TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _showTermsDialog,
                       ),
                       const Divider(height: 1),
                       ListTile(
                         leading: const Icon(Icons.privacy_tip_outlined),
-                        title: const Text('Privacy Policy', style: TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Data usage, protection & rights', style: TextStyle(fontSize: 12)),
+                        title: const Text('Privacy Policy',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text('Data usage, protection & rights',
+                            style: TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _showPrivacyDialog,
                       ),
@@ -1028,12 +1139,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Column(
                     children: [
                       ListTile(
-                        leading: const Icon(Icons.download_outlined, color: Color(0xFF06B6D4)),
+                        leading: const Icon(Icons.download_outlined,
+                            color: Color(0xFF06B6D4)),
                         title: const Text(
                           'Export My Data',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
-                        subtitle: const Text('Download portable data record (GDPR Art. 20 / CCPA)', style: TextStyle(fontSize: 12)),
+                        subtitle: const Text(
+                            'Download portable data record (GDPR Art. 20 / CCPA)',
+                            style: TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _exportUserData,
                       ),
@@ -1042,21 +1156,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         leading: const Icon(Icons.logout, color: Colors.orange),
                         title: const Text(
                           'Log Out',
-                          style: TextStyle(fontWeight: FontWeight.w600, color: Colors.orange),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: Colors.orange),
                         ),
-                        subtitle: const Text('Sign out of this device', style: TextStyle(fontSize: 12)),
-                        trailing: const Icon(Icons.chevron_right, color: Colors.orange),
+                        subtitle: const Text('Sign out of this device',
+                            style: TextStyle(fontSize: 12)),
+                        trailing: const Icon(Icons.chevron_right,
+                            color: Colors.orange),
                         onTap: _confirmLogout,
                       ),
                       const Divider(height: 1),
                       ListTile(
-                        leading: const Icon(Icons.delete_forever_outlined, color: Colors.red),
+                        leading: const Icon(Icons.delete_forever_outlined,
+                            color: Colors.red),
                         title: const Text(
                           'Delete Account',
-                          style: TextStyle(fontWeight: FontWeight.w600, color: Colors.red),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, color: Colors.red),
                         ),
-                        subtitle: const Text('Permanently erase account & data (GDPR Art. 17 / CCPA)', style: TextStyle(fontSize: 12)),
-                        trailing: const Icon(Icons.chevron_right, color: Colors.red),
+                        subtitle: const Text(
+                            'Permanently erase account & data (GDPR Art. 17 / CCPA)',
+                            style: TextStyle(fontSize: 12)),
+                        trailing:
+                            const Icon(Icons.chevron_right, color: Colors.red),
                         onTap: _confirmDeleteAccount,
                       ),
                     ],
@@ -1085,5 +1208,3 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 }
-
-

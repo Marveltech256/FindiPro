@@ -9,6 +9,7 @@ import '../models/conversation.dart';
 import '../repositories/notification_repository.dart';
 import '../repositories/user_repository.dart';
 import '../services/push_notification_service.dart';
+import '../services/report_service.dart';
 
 class MessageRepository {
   SupabaseClient get _supabase => SupabaseConfig.client;
@@ -27,7 +28,10 @@ class MessageRepository {
           final myMessages = rows.where((r) {
             final s = (r['sender_id'] ?? '').toString();
             final rec = (r['receiver_id'] ?? '').toString();
-            return s == currentUserId || s == currentUuid || rec == currentUserId || rec == currentUuid;
+            return s == currentUserId ||
+                s == currentUuid ||
+                rec == currentUserId ||
+                rec == currentUuid;
           }).toList();
 
           final Map<String, List<Map<String, dynamic>>> grouped = {};
@@ -45,8 +49,10 @@ class MessageRepository {
             final msgs = entry.value;
 
             msgs.sort((a, b) {
-              final da = DateTime.tryParse(a['created_at']?.toString() ?? '') ?? DateTime(1970);
-              final db = DateTime.tryParse(b['created_at']?.toString() ?? '') ?? DateTime(1970);
+              final da = DateTime.tryParse(a['created_at']?.toString() ?? '') ??
+                  DateTime(1970);
+              final db = DateTime.tryParse(b['created_at']?.toString() ?? '') ??
+                  DateTime(1970);
               return db.compareTo(da);
             });
 
@@ -66,24 +72,31 @@ class MessageRepository {
               clientId: currentUserId,
               providerId: otherId,
               participants: [currentUserId, otherId],
-              lastMessage: (latest['message'] ?? latest['text'] ?? '').toString(),
+              lastMessage:
+                  (latest['message'] ?? latest['text'] ?? '').toString(),
               lastMessageSenderId: (latest['sender_id'] ?? '').toString(),
-              lastMessageAt: DateTime.tryParse(latest['created_at']?.toString() ?? '') ?? DateTime.now(),
+              lastMessageAt:
+                  DateTime.tryParse(latest['created_at']?.toString() ?? '') ??
+                      DateTime.now(),
               clientUnreadCount: unreadCount,
               providerUnreadCount: 0,
               isBlocked: false,
-              createdAt: DateTime.tryParse(latest['created_at']?.toString() ?? '') ?? DateTime.now(),
+              createdAt:
+                  DateTime.tryParse(latest['created_at']?.toString() ?? '') ??
+                      DateTime.now(),
             );
             conv.otherParticipantName = otherUser?.name ?? 'User';
             conv.otherParticipantPhotoUrl = otherUser?.photoUrl ?? '';
             conversations.add(conv);
           }
 
-          conversations.sort((a, b) => b.lastMessageAt.compareTo(a.lastMessageAt));
+          conversations
+              .sort((a, b) => b.lastMessageAt.compareTo(a.lastMessageAt));
           return conversations;
         })
         .handleError((error) {
-          debugPrint('>>> [MessageRepository.getUserConversations] Error: $error');
+          debugPrint(
+              '>>> [MessageRepository.getUserConversations] Error: $error');
           return <Conversation>[];
         });
   }
@@ -126,7 +139,8 @@ class MessageRepository {
           return list;
         })
         .handleError((error) {
-          debugPrint('>>> [MessageRepository.getMessages] Stream error: $error');
+          debugPrint(
+              '>>> [MessageRepository.getMessages] Stream error: $error');
           return <ChatMessage>[];
         });
   }
@@ -142,6 +156,10 @@ class MessageRepository {
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    if (await ReportService()
+        .isUserBlocked(userId: senderId, otherUserId: receiverId)) {
+      throw StateError('Messaging is unavailable between these accounts.');
+    }
 
     final senderUuid = UuidUtils.firebaseUidToUuid(senderId);
     final receiverUuid = UuidUtils.firebaseUidToUuid(receiverId);
@@ -158,24 +176,25 @@ class MessageRepository {
       'sender_id': senderUuid,
       'receiver_id': receiverUuid,
       'message': trimmed,
-      if (bookingId != null && bookingId.isNotEmpty && UuidUtils.isValidUuid(bookingId))
+      if (bookingId != null &&
+          bookingId.isNotEmpty &&
+          UuidUtils.isValidUuid(bookingId))
         'booking_id': bookingId,
       if (jobId != null && jobId.isNotEmpty && UuidUtils.isValidUuid(jobId))
         'job_id': jobId,
     };
 
-    debugPrint('[FindiPro Chat] sender=$senderUuid receiver=$receiverUuid');
-    debugPrint('[FindiPro Chat] inserting: $messageData');
-
     String? messageId;
     try {
-      final insertRes = await _supabase.from('messages').insert(messageData).select();
+      final insertRes =
+          await _supabase.from('messages').insert(messageData).select();
       if (insertRes.isNotEmpty) {
         messageId = insertRes.first['id']?.toString();
       }
-      debugPrint('[FindiPro Chat] Message inserted successfully. ID: $messageId');
+      debugPrint('[FindiPro Chat] Message inserted successfully.');
     } on PostgrestException catch (e, st) {
-      debugPrint('[FindiPro Chat] Supabase insert failed: code=${e.code}, message=${e.message}');
+      debugPrint(
+          '[FindiPro Chat] Supabase insert failed: code=${e.code}, message=${e.message}');
       debugPrintStack(stackTrace: st);
       rethrow;
     } catch (e, st) {
@@ -188,12 +207,16 @@ class MessageRepository {
     try {
       String senderDisplayName = 'Someone';
       final senderUser = await _userRepo.getUser(senderId);
-      if (senderUser != null && senderUser.name.trim().isNotEmpty && senderUser.name.trim().toLowerCase() != 'findipro user') {
+      if (senderUser != null &&
+          senderUser.name.trim().isNotEmpty &&
+          senderUser.name.trim().toLowerCase() != 'findipro user') {
         senderDisplayName = senderUser.name.trim();
       } else {
         final fbUser = FirebaseAuth.instance.currentUser;
         if (fbUser != null) {
-          if (fbUser.displayName != null && fbUser.displayName!.trim().isNotEmpty && fbUser.displayName!.trim().toLowerCase() != 'findipro user') {
+          if (fbUser.displayName != null &&
+              fbUser.displayName!.trim().isNotEmpty &&
+              fbUser.displayName!.trim().toLowerCase() != 'findipro user') {
             senderDisplayName = fbUser.displayName!.trim();
           } else if (fbUser.email != null && fbUser.email!.contains('@')) {
             final prefix = fbUser.email!.split('@').first.trim();
@@ -201,7 +224,8 @@ class MessageRepository {
               senderDisplayName = prefix
                   .split(RegExp(r'[._-]'))
                   .where((p) => p.isNotEmpty)
-                  .map((p) => p[0].toUpperCase() + (p.length > 1 ? p.substring(1) : ''))
+                  .map((p) =>
+                      p[0].toUpperCase() + (p.length > 1 ? p.substring(1) : ''))
                   .join(' ');
             }
           }
@@ -235,7 +259,8 @@ class MessageRepository {
         jobId: jobId,
       );
     } catch (e) {
-      debugPrint('>>> [MessageRepository.sendMessage] Notification note (non-fatal): $e');
+      debugPrint(
+          '>>> [MessageRepository.sendMessage] Notification note (non-fatal): $e');
     }
   }
 

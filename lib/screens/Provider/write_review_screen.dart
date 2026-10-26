@@ -7,12 +7,14 @@ class WriteReviewScreen extends StatefulWidget {
   final UserModel provider;
   final String? jobId;
   final String? bookingId;
+  final String? hireRequestId;
 
   const WriteReviewScreen({
     super.key,
     required this.provider,
     this.jobId,
     this.bookingId,
+    this.hireRequestId,
   });
 
   @override
@@ -35,16 +37,25 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
   Future<void> _checkReviewStatus() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user != null) {
-      final reviewed = await _repo.hasReviewed(
-        customerId: user.uid,
-        jobId: widget.jobId,
-        bookingId: widget.bookingId,
-        providerId: widget.provider.uid,
-      );
-      if (mounted) {
-        setState(() {
-          _alreadyReviewed = reviewed;
-        });
+      try {
+        final reviewed = await _repo.hasReviewed(
+          customerId: user.uid,
+          jobId: widget.jobId,
+          bookingId: widget.bookingId,
+          hireRequestId: widget.hireRequestId,
+          providerId: widget.provider.uid,
+        );
+        if (mounted) {
+          setState(() {
+            _alreadyReviewed = reviewed;
+          });
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text(
+                  'Could not check this service. Please retry before submitting.')));
+        }
       }
     }
   }
@@ -79,16 +90,18 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
         customerId: user.uid,
         jobId: widget.jobId,
         bookingId: widget.bookingId,
+        hireRequestId: widget.hireRequestId,
         providerId: widget.provider.uid,
       );
 
       if (already) {
-        setState(() => _alreadyReviewed = true);
         if (!mounted) return;
+        setState(() => _alreadyReviewed = true);
         await showDialog(
           context: context,
           builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             title: const Row(
               children: [
                 Icon(Icons.check_circle, color: Color(0xFF06B6D4), size: 26),
@@ -106,21 +119,31 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                   Navigator.pop(ctx);
                   Navigator.pop(context, false);
                 },
-                child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: const Text('OK',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           ),
         );
         return;
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not verify this service. Please try again.')));
+      }
+      return;
+    }
 
+    if (!mounted) return;
     try {
       await _repo.addReview(
         customerId: user.uid,
         providerId: widget.provider.uid,
         jobId: widget.jobId,
         bookingId: widget.bookingId,
+        hireRequestId: widget.hireRequestId,
         rating: _rating,
         comment: _comment.text.trim().isNotEmpty ? _comment.text.trim() : null,
       );
@@ -140,8 +163,7 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
       final rawMsg = e.toString().replaceAll('Exception: ', '');
       if (!mounted) return;
 
-      final isAlreadyReviewed =
-          rawMsg.contains('already reviewed') ||
+      final isAlreadyReviewed = rawMsg.contains('already reviewed') ||
           rawMsg.contains('23505') ||
           rawMsg.contains('unique') ||
           rawMsg.contains('duplicate');
@@ -151,7 +173,8 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
         await showDialog(
           context: context,
           builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             title: const Row(
               children: [
                 Icon(Icons.check_circle, color: Color(0xFF06B6D4), size: 26),
@@ -169,7 +192,8 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                   Navigator.pop(ctx);
                   Navigator.pop(context, false);
                 },
-                child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: const Text('OK',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -194,7 +218,8 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
         displayError = 'Service not found. Please try again.';
       } else {
         // Surface the real error so we can debug it
-        displayError = 'Unable to submit review. Please try again.\n\nDetails: $rawMsg';
+        displayError =
+            'Unable to submit review. Please try again.\n\nDetails: $rawMsg';
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -224,31 +249,37 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                 child: SizedBox(
                   width: 72,
                   height: 72,
-                  child: widget.provider.photoUrl != null && widget.provider.photoUrl!.isNotEmpty
+                  child: widget.provider.photoUrl != null &&
+                          widget.provider.photoUrl!.isNotEmpty
                       ? Image.network(
                           widget.provider.photoUrl!,
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => Container(
                             color: Colors.grey.shade200,
-                            child: const Icon(Icons.person, size: 36, color: Colors.grey),
+                            child: const Icon(Icons.person,
+                                size: 36, color: Colors.grey),
                           ),
                         )
                       : Container(
                           color: Colors.grey.shade200,
-                          child: const Icon(Icons.person, size: 36, color: Colors.grey),
+                          child: const Icon(Icons.person,
+                              size: 36, color: Colors.grey),
                         ),
                 ),
               ),
               const SizedBox(height: 12),
               Text(
                 widget.provider.name,
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
               ),
-              if (widget.provider.category != null && widget.provider.category!.isNotEmpty) ...[
+              if (widget.provider.category != null &&
+                  widget.provider.category!.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
                   widget.provider.category!,
-                  style: const TextStyle(color: Color(0xFF06B6D4), fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                      color: Color(0xFF06B6D4), fontWeight: FontWeight.w600),
                 ),
               ],
               const SizedBox(height: 28),
@@ -256,7 +287,8 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
               if (_alreadyReviewed) ...[
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: BoxDecoration(
                     color: Colors.green.withAlpha(25),
                     borderRadius: BorderRadius.circular(12),
@@ -269,7 +301,10 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                       Expanded(
                         child: Text(
                           'You have already submitted a review for this service.',
-                          style: TextStyle(color: Colors.green, fontWeight: FontWeight.w700, fontSize: 13),
+                          style: TextStyle(
+                              color: Colors.green,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13),
                         ),
                       ),
                     ],
@@ -312,7 +347,8 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     '$_rating / 5 Stars',
-                    style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.amber),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, color: Colors.amber),
                   ),
                 ),
               const SizedBox(height: 24),
@@ -323,7 +359,8 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                 maxLines: 4,
                 decoration: const InputDecoration(
                   labelText: 'Your Experience (Optional)',
-                  hintText: 'Tell us about your experience with this service provider...',
+                  hintText:
+                      'Tell us about your experience with this service provider...',
                   alignLabelWithHint: true,
                 ),
               ),
@@ -334,19 +371,26 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                 height: 52,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _alreadyReviewed ? Colors.grey : const Color(0xFF06B6D4),
+                    backgroundColor: _alreadyReviewed
+                        ? Colors.grey
+                        : const Color(0xFF06B6D4),
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: (_loading || _alreadyReviewed) ? null : _submitReview,
+                  onPressed:
+                      (_loading || _alreadyReviewed) ? null : _submitReview,
                   child: _loading
                       ? const SizedBox(
                           width: 22,
                           height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
                         )
                       : Text(
-                          _alreadyReviewed ? 'Review Already Submitted' : 'Submit Review',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          _alreadyReviewed
+                              ? 'Review Already Submitted'
+                              : 'Submit Review',
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700),
                         ),
                 ),
               ),

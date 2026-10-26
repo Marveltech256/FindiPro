@@ -1,21 +1,39 @@
 import 'dart:async';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/config/supabase_config.dart';
+import '../core/config/backend_capabilities.dart';
 import '../core/utils/uuid_utils.dart';
 import '../models/user_model.dart';
 
+class ProviderPage {
+  final List<UserModel> providers;
+  final String? nextCursor;
+  const ProviderPage(this.providers, this.nextCursor);
+}
+
 class UserRepository {
-  SupabaseClient get _supabase => SupabaseConfig.client;
+  final SupabaseClient? _client;
+  UserRepository({SupabaseClient? client}) : _client = client;
+  SupabaseClient get _supabase => _client ?? SupabaseConfig.client;
+  static int _cacheGeneration = 0;
 
   // In-memory cache for ultra-fast instant UI rendering (5-min TTL)
   static final Map<String, (UserModel?, DateTime)> _userCache = {};
   static (List<UserModel>, DateTime)? _providersCache;
+  static final _providerChanges = StreamController<void>.broadcast();
+  static Stream<void> get providerChanges => _providerChanges.stream;
+
+  static void notifyProviderCreated() {
+    invalidateCache();
+    _providerChanges.add(null);
+  }
 
   static void invalidateCache([String? uid]) {
+    _cacheGeneration++;
     if (uid != null) {
       _userCache.remove(uid);
+      _userCache.remove(UuidUtils.firebaseUidToUuid(uid));
     } else {
       _userCache.clear();
     }
@@ -23,6 +41,7 @@ class UserRepository {
   }
 
   Stream<UserModel?> watchUser(String uid) {
+    final cacheGeneration = _cacheGeneration;
     final userUuid = UuidUtils.firebaseUidToUuid(uid);
     return _supabase
         .from('profiles')
@@ -40,7 +59,8 @@ class UserRepository {
                 .maybeSingle();
             if (prov != null) {
               profileRow.addAll(prov);
-              if (authoritativeRole.isNotEmpty && authoritativeRole != 'customer') {
+              if (authoritativeRole.isNotEmpty &&
+                  authoritativeRole != 'customer') {
                 profileRow['role'] = authoritativeRole;
               } else {
                 profileRow['role'] = 'provider';
@@ -48,16 +68,20 @@ class UserRepository {
             }
           } catch (_) {}
           final user = UserModel.fromMap(profileRow, uid);
-          _userCache[uid] = (user, DateTime.now());
+          if (cacheGeneration == _cacheGeneration) {
+            _userCache[uid] = (user, DateTime.now());
+          }
           return user;
         })
         .handleError((error) {
-          debugPrint('>>> [UserRepository.watchUser] Stream error: $error');
+          debugPrint('[UserRepository.watchUser]');
           return null;
         });
   }
 
   Future<UserModel?> getUser(String uid, {bool forceRefresh = false}) async {
+    if (uid.trim().isEmpty) return null;
+    final cacheGeneration = _cacheGeneration;
     // Check in-memory cache first (5-minute TTL)
     if (!forceRefresh && _userCache.containsKey(uid)) {
       final (cachedUser, cacheTime) = _userCache[uid]!;
@@ -67,7 +91,7 @@ class UserRepository {
     }
 
     final userUuid = UuidUtils.firebaseUidToUuid(uid);
-    debugPrint('>>> [UserRepository.getUser] Fetching user UID: $uid (UUID: $userUuid)');
+    debugPrint('[UserRepository.getUser]');
 
     Map<String, dynamic>? mergedData;
 
@@ -79,28 +103,24 @@ class UserRepository {
           .maybeSingle();
 
       if (profileRes != null) {
-        debugPrint('>>> [UserRepository.getUser] Supabase profiles query SUCCESS: $profileRes');
+        debugPrint('[UserRepository.getUser]');
         mergedData = Map<String, dynamic>.from(profileRes);
       } else {
-        // Fallback: search by firebase_uid, uid, or current user email
-        final currentUserEmail = FirebaseAuth.instance.currentUser?.email;
-        final emailFilter = (currentUserEmail != null && currentUserEmail.isNotEmpty)
-            ? ',email.eq.$currentUserEmail'
-            : '';
+        // Only search for the requested identity, never the current user's email.
         final fallbackRes = await _supabase
             .from('profiles')
             .select()
-            .or('id.eq.$userUuid,id.eq.$uid,firebase_uid.eq.$uid,uid.eq.$uid$emailFilter')
+            .or('firebase_uid.eq.$uid,uid.eq.$uid')
             .maybeSingle();
         if (fallbackRes != null) {
-          debugPrint('>>> [UserRepository.getUser] Supabase profiles fallback query SUCCESS: $fallbackRes');
+          debugPrint('[UserRepository.getUser]');
           mergedData = Map<String, dynamic>.from(fallbackRes);
         }
       }
-    } on PostgrestException catch (e) {
-      debugPrint('>>> [UserRepository.getUser] PostgrestException in profiles: code=${e.code}, message=${e.message}');
+    } on PostgrestException {
+      debugPrint('[UserRepository.getUser]');
     } catch (e) {
-      debugPrint('>>> [UserRepository.getUser] Supabase profiles query error: $e');
+      debugPrint('[UserRepository.getUser]');
     }
 
     try {
@@ -111,7 +131,7 @@ class UserRepository {
           .maybeSingle();
 
       if (providerRes != null) {
-        debugPrint('>>> [UserRepository.getUser] Supabase providers query SUCCESS: $providerRes');
+        debugPrint('[UserRepository.getUser]');
         if (mergedData != null) {
           final authoritativeRole = (mergedData['role'] ?? '').toString();
           mergedData.addAll(providerRes);
@@ -126,71 +146,98 @@ class UserRepository {
         }
       }
     } catch (e) {
-      debugPrint('>>> [UserRepository.getUser] Supabase providers query note: $e');
+      debugPrint('[UserRepository.getUser]');
     }
 
     if (mergedData != null) {
       final user = UserModel.fromMap(mergedData, uid);
-      _userCache[uid] = (user, DateTime.now());
+      if (cacheGeneration == _cacheGeneration) {
+        _userCache[uid] = (user, DateTime.now());
+      }
       return user;
     }
 
-    _userCache[uid] = (null, DateTime.now());
+    if (BackendCapabilities.secureBackend) {
+      final publicProfile =
+          await _supabase.rpc('get_public_profile', params: {'p_uid': uid});
+      if (publicProfile is Map) {
+        return UserModel.fromMap(Map<String, dynamic>.from(publicProfile), uid);
+      }
+    }
+    // Do not cache transient errors as missing accounts.
     return null;
   }
 
-  Stream<List<UserModel>> getProvidersStream() async* {
-    // 1. Immediately yield approved providers from REST query for instant display
-    try {
-      final initial = await getApprovedProviders();
-      if (initial.isNotEmpty) {
-        yield initial;
+  Stream<List<UserModel>> getProvidersStream(
+      {bool forceRefresh = false}) async* {
+    if (BackendCapabilities.secureBackend) {
+      yield (await getProvidersPage()).providers;
+      return;
+    }
+    yield await getApprovedProviders(forceRefresh: forceRefresh);
+    final updates = StreamController<List<UserModel>>();
+    List<Map<String, dynamic>>? profileRows, providerRows;
+    bool active = true;
+    void emit() {
+      if (!active || profileRows == null || providerRows == null) return;
+      final lookup = <String, Map<String, dynamic>>{};
+      for (final row in providerRows!) {
+        for (final key in ['id', 'user_id', 'firebase_uid', 'uid']) {
+          final id = row[key]?.toString();
+          if (id != null && id.isNotEmpty) lookup[id] = row;
+        }
       }
-    } catch (e) {
-      debugPrint('>>> [UserRepository.getProvidersStream] Initial REST query note: $e');
+      final result = <UserModel>[];
+      for (final row in profileRows!) {
+        if (!_allowsDiscovery(row)) continue;
+        final id = (row['firebase_uid'] ?? row['uid'] ?? row['id']).toString();
+        final metadata = lookup[row['id']?.toString()] ?? lookup[id];
+        final merged = <String, dynamic>{
+          ...row,
+          if (metadata != null) ...metadata,
+          'uid': id,
+          'role': 'provider'
+        };
+        final provider = UserModel.fromMap(merged, id);
+        if (isPublicProvider(provider)) result.add(provider);
+      }
+      updates.add(result);
     }
 
-    // 2. Stream realtime updates from Supabase
+    void onError(Object error, StackTrace stack) {
+      if (active) updates.addError(error, stack);
+    }
+
+    // Listen to coverage/availability metadata too, not only profile changes.
+    final profiles = _supabase
+        .from('profiles')
+        .stream(primaryKey: ['id'])
+        .eq('role', 'provider')
+        .listen((rows) {
+          profileRows = rows;
+          emit();
+        }, onError: onError);
+    final providers =
+        _supabase.from('providers').stream(primaryKey: ['id']).listen((rows) {
+      providerRows = rows;
+      emit();
+    }, onError: onError);
     try {
-      yield* _supabase
-          .from('profiles')
-          .stream(primaryKey: ['id'])
-          .eq('role', 'provider')
-          .asyncMap((rows) async {
-            final List<UserModel> list = [];
-            for (final row in rows) {
-              final uid = (row['firebase_uid'] ?? row['uid'] ?? row['id'] ?? '').toString();
-              final uuid = (row['id'] ?? '').toString();
-              final map = Map<String, dynamic>.from(row);
-              try {
-                final prov = await _supabase
-                    .from('providers')
-                    .select()
-                    .or('id.eq.$uuid,user_id.eq.$uuid,firebase_uid.eq.$uid,uid.eq.$uid')
-                    .maybeSingle();
-                if (prov != null) {
-                  map.addAll(prov);
-                  map['role'] = 'provider';
-                }
-              } catch (_) {}
-              list.add(UserModel.fromMap(map, uid));
-            }
-            if (list.isNotEmpty) {
-              return list;
-            }
-            return await getApprovedProviders();
-          })
-          .handleError((error) async {
-            debugPrint('>>> [UserRepository.getProvidersStream] Stream error fallback: $error');
-            return await getApprovedProviders();
-          });
-    } catch (e) {
-      debugPrint('>>> [UserRepository.getProvidersStream] Stream initialization note: $e');
-      yield await getApprovedProviders();
+      yield* updates.stream;
+    } finally {
+      active = false;
+      await profiles.cancel();
+      await providers.cancel();
+      unawaited(updates.close());
     }
   }
 
-  Future<List<UserModel>> getApprovedProviders({bool forceRefresh = false}) async {
+  Future<List<UserModel>> getApprovedProviders(
+      {bool forceRefresh = false}) async {
+    if (BackendCapabilities.secureBackend) {
+      return (await getProvidersPage()).providers;
+    }
+    final cacheGeneration = _cacheGeneration;
     // Check in-memory cache (5-minute TTL)
     if (!forceRefresh && _providersCache != null) {
       final (cachedList, cacheTime) = _providersCache!;
@@ -199,8 +246,9 @@ class UserRepository {
       }
     }
 
-    debugPrint('>>> [UserRepository.getApprovedProviders] Fetching approved providers in bulk from Supabase...');
-    
+    debugPrint(
+        '>>> [UserRepository.getApprovedProviders] Fetching approved providers in bulk from Supabase...');
+
     // Bulk fetch providers metadata map first
     final Map<String, Map<String, dynamic>> providerLookup = {};
     try {
@@ -213,70 +261,146 @@ class UserRepository {
         }
       }
     } catch (e) {
-      debugPrint('>>> [UserRepository.getApprovedProviders] Bulk providers query note: $e');
+      debugPrint('[UserRepository.getApprovedProviders]');
     }
 
     // Query profiles table for role = 'provider'
     try {
-      final res = await _supabase
-          .from('profiles')
-          .select()
-          .eq('role', 'provider');
+      final res =
+          await _supabase.from('profiles').select().eq('role', 'provider');
       if (res.isNotEmpty) {
-        debugPrint('>>> [UserRepository.getApprovedProviders] Found ${res.length} providers in profiles table');
+        debugPrint('[UserRepository.getApprovedProviders]');
         final List<UserModel> list = [];
         for (final row in (res as List)) {
           final map = Map<String, dynamic>.from(row as Map<String, dynamic>);
           final uuid = (map['id'] ?? '').toString();
           final uid = (map['firebase_uid'] ?? map['uid'] ?? uuid).toString();
-          
+
           // In-memory O(1) join instead of sequential network calls
           final prov = providerLookup[uuid] ?? providerLookup[uid];
           if (prov != null) {
             map.addAll(prov);
             map['role'] = 'provider';
           }
-          list.add(UserModel.fromMap(map, uid));
+          final provider = UserModel.fromMap(map, uid);
+          if (isPublicProvider(provider) && _allowsDiscovery(row)) {
+            list.add(provider);
+          }
         }
-        _providersCache = (list, DateTime.now());
+        if (cacheGeneration == _cacheGeneration) {
+          _providersCache = (list, DateTime.now());
+        }
         return list;
       }
-    } on PostgrestException catch (e) {
-      debugPrint('>>> [UserRepository.getApprovedProviders] PostgrestException in profiles: code=${e.code}, message=${e.message}');
+    } on PostgrestException {
+      debugPrint('[UserRepository.getApprovedProviders]');
     } catch (e) {
-      debugPrint('>>> [UserRepository.getApprovedProviders] Supabase profiles query error: $e');
+      debugPrint('[UserRepository.getApprovedProviders]');
     }
 
     // Fallback: Query providers table directly if profiles returned empty
     if (providerLookup.isNotEmpty) {
-      final list = providerLookup.values.toSet().map((pMap) {
-        final copy = Map<String, dynamic>.from(pMap);
-        copy['role'] = 'provider';
-        return UserModel.fromMap(copy);
-      }).toList();
-      _providersCache = (list, DateTime.now());
+      final list = providerLookup.values
+          .toSet()
+          .where(_allowsDiscovery)
+          .map((pMap) {
+            final copy = Map<String, dynamic>.from(pMap);
+            copy['role'] = 'provider';
+            return UserModel.fromMap(copy);
+          })
+          .where(isPublicProvider)
+          .toList();
+      if (cacheGeneration == _cacheGeneration) {
+        _providersCache = (list, DateTime.now());
+      }
       return list;
     }
 
     // 3. Try querying businesses joined/associated
     try {
-      final res = await _supabase
-          .from('businesses')
-          .select();
+      final res = await _supabase.from('businesses').select();
       if (res.isNotEmpty) {
-        debugPrint('>>> [UserRepository.getApprovedProviders] Found ${res.length} businesses in businesses table');
-        return (res as List).map((row) {
-          final map = Map<String, dynamic>.from(row as Map<String, dynamic>);
-          map['role'] = 'provider';
-          return UserModel.fromMap(map);
-        }).toList();
+        debugPrint('[UserRepository.getApprovedProviders]');
+        return (res as List)
+            .where((row) => _allowsDiscovery(Map<String, dynamic>.from(row)))
+            .map((row) {
+              final map =
+                  Map<String, dynamic>.from(row as Map<String, dynamic>);
+              map['role'] = 'provider';
+              return UserModel.fromMap(map);
+            })
+            .where(isPublicProvider)
+            .toList();
       }
     } catch (e) {
-      debugPrint('>>> [UserRepository.getApprovedProviders] Supabase businesses query error: $e');
+      debugPrint('[UserRepository.getApprovedProviders]');
     }
 
     return [];
   }
+
+  static bool isPublicProvider(UserModel user) =>
+      user.isProvider && user.isApproved && !user.isBlocked && user.available;
+
+  Future<ProviderPage> getProvidersPage(
+      {String countryCode = 'UG',
+      String? afterId,
+      int limit = 50,
+      double? latitude,
+      double? longitude,
+      String? category,
+      bool marketplace = false,
+      String? city,
+      String? region,
+      String? district,
+      String? neighborhood}) async {
+    if (limit < 1 || limit > 100) {
+      throw ArgumentError('Page size must be between 1 and 100.');
+    }
+    if (marketplace) {
+      final result = Map<String, dynamic>.from(
+          await _supabase.rpc('marketplace_discovery', params: {
+        'p_country': countryCode.toUpperCase(),
+        'p_after': afterId,
+        'p_limit': limit,
+        'p_lat': latitude,
+        'p_lng': longitude,
+        'p_city': city,
+        'p_region': region,
+        'p_district': district,
+        'p_neighborhood': neighborhood,
+        'p_category': category
+      }));
+      if (result['discovery_enabled'] != true) {
+        throw StateError(
+            'Discovery is paused for this country. ${result['message'] ?? ''}');
+      }
+      return ProviderPage(
+          (result['providers'] as List)
+              .map((r) => UserModel.fromMap(Map<String, dynamic>.from(r)))
+              .toList(),
+          result['next_cursor']);
+    }
+    final result = await _supabase.rpc('discover_providers', params: {
+      'p_country': countryCode.toUpperCase(),
+      'p_after_id': afterId ?? '',
+      'p_limit': limit,
+      'p_latitude': latitude,
+      'p_longitude': longitude,
+      'p_category': category,
+    });
+    final rows =
+        (result as List).map((r) => Map<String, dynamic>.from(r)).toList();
+    return ProviderPage(rows.map(UserModel.fromMap).toList(),
+        rows.length == limit ? rows.last['id']?.toString() : null);
+  }
+
+  static bool _allowsDiscovery(Map<String, dynamic> row) =>
+      row['is_approved'] != false &&
+      row['isApproved'] != false &&
+      row['is_blocked'] != true &&
+      row['isBlocked'] != true &&
+      row['role'] != 'deleted';
 
   Future<void> createClient({
     required String uid,
@@ -286,7 +410,7 @@ class UserRepository {
     String? photoUrl,
   }) async {
     final userUuid = UuidUtils.firebaseUidToUuid(uid);
-    debugPrint('>>> [UserRepository.createClient] Firebase UID: $uid -> UUID: $userUuid');
+    debugPrint('[UserRepository.createClient]');
 
     final profileData = {
       'id': userUuid,
@@ -300,15 +424,32 @@ class UserRepository {
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
 
-    debugPrint('>>> [UserRepository.createClient] Supabase profiles payload: $profileData');
+    debugPrint('[UserRepository.createClient]');
 
     try {
-      final res = await _supabase.from('profiles').upsert(profileData).select();
-      debugPrint('>>> [UserRepository.createClient] Supabase profiles upsert SUCCESS: $res');
-    } on PostgrestException catch (e) {
-      debugPrint('>>> [UserRepository.createClient] PostgrestException: code=${e.code}, message=${e.message}');
+      await _supabase.from('profiles').upsert(profileData).select();
+      debugPrint('[UserRepository.createClient]');
+    } on PostgrestException {
+      debugPrint('[UserRepository.createClient]');
     } catch (e) {
-      debugPrint('>>> [UserRepository.createClient] General error inserting profile: $e');
+      debugPrint('[UserRepository.createClient]');
+    }
+  }
+
+  static void _validateCoverage(
+      String? country, double? radius, List<String>? areas) {
+    if (country != null &&
+        !RegExp(r'^[A-Z]{2}$').hasMatch(country.trim().toUpperCase())) {
+      throw ArgumentError('Invalid service country.');
+    }
+    if (radius != null && (!radius.isFinite || radius < 1 || radius > 500)) {
+      throw ArgumentError('Service radius must be between 1 and 500 km.');
+    }
+    if (areas != null &&
+        (areas.length > 50 ||
+            areas.any((a) => a.trim().isEmpty || a.length > 100))) {
+      throw ArgumentError(
+          'Enter up to 50 service areas, each under 100 characters.');
     }
   }
 
@@ -329,9 +470,13 @@ class UserRepository {
     required double? longitude,
     String? photoUrl,
     String? businessName,
+    String? countryCode,
+    double? serviceRadiusKm,
+    List<String>? serviceAreas,
   }) async {
+    _validateCoverage(countryCode, serviceRadiusKm, serviceAreas);
     final userUuid = UuidUtils.firebaseUidToUuid(uid);
-    debugPrint('>>> [UserRepository.createProvider] Firebase UID: $uid -> UUID: $userUuid, role: provider');
+    debugPrint('[UserRepository.createProvider]');
 
     final profileData = {
       'id': userUuid,
@@ -341,26 +486,27 @@ class UserRepository {
       'phone': phone.trim(),
       'avatar_url': photoUrl,
       'role': 'provider',
+      if (countryCode != null) 'country_code': countryCode.trim().toUpperCase(),
       'plan': 'premium',
-      'verified': true,
-      'is_verified': true,
+      'verified': false,
+      'is_verified': false,
       'premium': true,
       'is_premium': true,
-      'verification_status': 'approved',
+      'verification_status': 'unverified',
       'subscription_status': 'active',
       'created_at': DateTime.now().toUtc().toIso8601String(),
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
 
-    debugPrint('>>> [UserRepository.createProvider] Supabase profiles payload: $profileData');
+    debugPrint('[UserRepository.createProvider]');
 
     try {
-      final res = await _supabase.from('profiles').upsert(profileData).select();
-      debugPrint('>>> [UserRepository.createProvider] Supabase profiles upsert SUCCESS: $res');
-    } on PostgrestException catch (e) {
-      debugPrint('>>> [UserRepository.createProvider] PostgrestException in profiles: code=${e.code}, message=${e.message}');
+      await _supabase.from('profiles').upsert(profileData).select();
+      debugPrint('[UserRepository.createProvider]');
+    } on PostgrestException {
+      debugPrint('[UserRepository.createProvider]');
     } catch (e) {
-      debugPrint('>>> [UserRepository.createProvider] General error inserting profiles: $e');
+      debugPrint('[UserRepository.createProvider]');
     }
 
     final providerData = {
@@ -379,7 +525,12 @@ class UserRepository {
       'bio': bio,
       'skills': skills,
       'price_range': priceRange,
-      'available': true,
+      'available': available,
+      if (countryCode != null)
+        'service_country': countryCode.trim().toUpperCase(),
+      if (countryCode != null) 'country_code': countryCode.trim().toUpperCase(),
+      if (serviceRadiusKm != null) 'service_radius_km': serviceRadiusKm,
+      if (serviceAreas != null) 'service_cities': serviceAreas,
       'latitude': latitude,
       'longitude': longitude,
       'avatar_url': photoUrl,
@@ -387,11 +538,11 @@ class UserRepository {
       'rating': 0,
       'review_count': 0,
       'plan': 'premium',
-      'verified': true,
-      'is_verified': true,
+      'verified': false,
+      'is_verified': false,
       'premium': true,
       'is_premium': true,
-      'verification_status': 'approved',
+      'verification_status': 'unverified',
       'subscription_status': 'active',
       'is_blocked': false,
       'is_admin': false,
@@ -402,11 +553,13 @@ class UserRepository {
     };
 
     try {
-      final res = await _supabase.from('providers').upsert(providerData).select();
-      debugPrint('>>> [UserRepository.createProvider] Supabase providers upsert SUCCESS: $res');
+      await _supabase.from('providers').upsert(providerData).select();
+      debugPrint('[UserRepository.createProvider]');
     } catch (e) {
-      debugPrint('>>> [UserRepository.createProvider] Supabase providers table upsert error: $e');
+      debugPrint('[UserRepository.createProvider]');
+      rethrow;
     }
+    invalidateCache();
   }
 
   Future<void> updateProfile({
@@ -417,7 +570,7 @@ class UserRepository {
     String? avatarUrl,
   }) async {
     final userUuid = UuidUtils.firebaseUidToUuid(uid);
-    debugPrint('>>> [UserRepository.updateProfile] UID: $uid, UUID: $userUuid');
+    debugPrint('[UserRepository.updateProfile]');
 
     final profilePayload = {
       'full_name': fullName,
@@ -426,14 +579,15 @@ class UserRepository {
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
 
-    debugPrint('>>> [UserRepository.updateProfile] Updating profiles table with payload: $profilePayload');
+    debugPrint('[UserRepository.updateProfile]');
 
     try {
       await _supabase
           .from('profiles')
           .update(profilePayload)
           .eq('id', userUuid);
-      debugPrint('>>> [UserRepository.updateProfile] Supabase profiles update SUCCESS');
+      debugPrint(
+          '>>> [UserRepository.updateProfile] Supabase profiles update SUCCESS');
 
       if (avatarUrl != null || fullName.isNotEmpty || phone.isNotEmpty) {
         try {
@@ -443,17 +597,16 @@ class UserRepository {
             if (avatarUrl != null) 'avatar_url': avatarUrl,
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           };
-          await _supabase
-              .from('providers')
-              .update(providerSyncPayload)
-              .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
-          debugPrint('>>> [UserRepository.updateProfile] Supabase providers sync SUCCESS');
+          await _supabase.from('providers').update(providerSyncPayload).or(
+              'id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+          debugPrint(
+              '>>> [UserRepository.updateProfile] Supabase providers sync SUCCESS');
         } catch (e) {
-          debugPrint('>>> [UserRepository.updateProfile] Providers sync note (ok if not a provider): $e');
+          debugPrint('[UserRepository.updateProfile]');
         }
       }
-    } on PostgrestException catch (e) {
-      debugPrint('>>> [UserRepository.updateProfile] PostgrestException in profiles: code=${e.code}, message=${e.message}');
+    } on PostgrestException {
+      debugPrint('[UserRepository.updateProfile]');
       try {
         await _supabase
             .from('profiles')
@@ -461,26 +614,25 @@ class UserRepository {
             .eq('id', userUuid);
       } catch (_) {}
     } catch (e) {
-      debugPrint('>>> [UserRepository.updateProfile] General error in profiles update: $e');
+      debugPrint('[UserRepository.updateProfile]');
       rethrow;
     }
 
     if (location != null && location.isNotEmpty) {
       try {
-        await _supabase
-            .from('locations')
-            .upsert({
-              'user_id': userUuid,
-              'address': location,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            });
+        await _supabase.from('locations').upsert({
+          'user_id': userUuid,
+          'address': location,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        });
       } catch (_) {}
     }
   }
 
   Future<void> updateUser(String uid, Map<String, dynamic> data) async {
-    final userUuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
-    debugPrint('>>> [UserRepository.updateUser] Updating user data for UID: $uid ($userUuid)');
+    final userUuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    debugPrint('[UserRepository.updateUser]');
 
     // Invalidate caches immediately
     _userCache.remove(uid);
@@ -494,13 +646,23 @@ class UserRepository {
       'updated_at': nowIso,
     };
     if (data.containsKey('name')) profilePayload['full_name'] = data['name'];
-    if (data.containsKey('full_name')) profilePayload['full_name'] = data['full_name'];
-    if (data.containsKey('display_name')) profilePayload['full_name'] = data['display_name'];
+    if (data.containsKey('full_name')) {
+      profilePayload['full_name'] = data['full_name'];
+    }
+    if (data.containsKey('display_name')) {
+      profilePayload['full_name'] = data['display_name'];
+    }
     if (data.containsKey('phone')) profilePayload['phone'] = data['phone'];
     if (data.containsKey('email')) profilePayload['email'] = data['email'];
-    if (data.containsKey('avatar_url')) profilePayload['avatar_url'] = data['avatar_url'];
-    if (data.containsKey('photo_url')) profilePayload['avatar_url'] = data['photo_url'];
-    if (data.containsKey('photoUrl')) profilePayload['avatar_url'] = data['photoUrl'];
+    if (data.containsKey('avatar_url')) {
+      profilePayload['avatar_url'] = data['avatar_url'];
+    }
+    if (data.containsKey('photo_url')) {
+      profilePayload['avatar_url'] = data['photo_url'];
+    }
+    if (data.containsKey('photoUrl')) {
+      profilePayload['avatar_url'] = data['photoUrl'];
+    }
     if (data.containsKey('role')) profilePayload['role'] = data['role'];
 
     try {
@@ -508,21 +670,26 @@ class UserRepository {
           .from('profiles')
           .update(profilePayload)
           .or('id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
-      debugPrint('>>> [UserRepository.updateUser] Supabase profiles update SUCCESS');
-    } on PostgrestException catch (e) {
-      debugPrint('>>> [UserRepository.updateUser] PostgrestException in profiles: code=${e.code}, message=${e.message}');
+      debugPrint(
+          '>>> [UserRepository.updateUser] Supabase profiles update SUCCESS');
+    } on PostgrestException {
+      debugPrint('[UserRepository.updateUser]');
     } catch (e) {
-      debugPrint('>>> [UserRepository.updateUser] Supabase profiles update error: $e');
+      debugPrint('[UserRepository.updateUser]');
     }
 
     // Try updating images on profiles in a safe isolated try-catch
     if (data.containsKey('images') || data.containsKey('portfolio_images')) {
       final imgList = data['portfolio_images'] ?? data['images'];
       try {
-        await _supabase.from('profiles').update({'portfolio_images': imgList}).or('id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+        await _supabase
+            .from('profiles')
+            .update({'portfolio_images': imgList}).or(
+                'id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
       } catch (_) {
         try {
-          await _supabase.from('profiles').update({'images': imgList}).or('id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+          await _supabase.from('profiles').update({'images': imgList}).or(
+              'id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
         } catch (_) {}
       }
     }
@@ -531,26 +698,27 @@ class UserRepository {
     try {
       final provData = Map<String, dynamic>.from(data);
       provData['updated_at'] = nowIso;
-      await _supabase
-          .from('providers')
-          .update(provData)
-          .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
-      debugPrint('>>> [UserRepository.updateUser] Supabase providers update SUCCESS');
+      await _supabase.from('providers').update(provData).or(
+          'id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+      debugPrint(
+          '>>> [UserRepository.updateUser] Supabase providers update SUCCESS');
     } catch (e) {
-      debugPrint('>>> [UserRepository.updateUser] Supabase providers update note: $e');
+      debugPrint('[UserRepository.updateUser]');
       if (data.containsKey('images') || data.containsKey('portfolio_images')) {
         final imgList = data['portfolio_images'] ?? data['images'];
         try {
-          await _supabase
-              .from('providers')
-              .update({'portfolio_images': imgList, 'updated_at': nowIso})
-              .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+          await _supabase.from('providers').update({
+            'portfolio_images': imgList,
+            'updated_at': nowIso
+          }).or(
+              'id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
         } catch (_) {
           try {
-            await _supabase
-                .from('providers')
-                .update({'images': imgList, 'updated_at': nowIso})
-                .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+            await _supabase.from('providers').update({
+              'images': imgList,
+              'updated_at': nowIso
+            }).or(
+                'id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
           } catch (_) {}
         }
       }
@@ -558,8 +726,9 @@ class UserRepository {
   }
 
   Future<void> addPortfolioImage(String uid, String imageUrl) async {
-    final userUuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
-    debugPrint('>>> [UserRepository.addPortfolioImage] Adding portfolio image for UID: $uid ($userUuid): $imageUrl');
+    final userUuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    debugPrint('[UserRepository.addPortfolioImage]');
 
     // 1. Fetch current image list
     List<String> currentImages = [];
@@ -572,11 +741,14 @@ class UserRepository {
       if (provRes != null) {
         final raw = provRes['portfolio_images'] ?? provRes['images'];
         if (raw is List) {
-          currentImages = raw.map((e) => e?.toString().trim() ?? '').where((s) => s.startsWith('http')).toList();
+          currentImages = raw
+              .map((e) => e?.toString().trim() ?? '')
+              .where((s) => s.startsWith('http'))
+              .toList();
         }
       }
     } catch (e) {
-      debugPrint('>>> [UserRepository.addPortfolioImage] providers query note: $e');
+      debugPrint('[UserRepository.addPortfolioImage]');
     }
 
     if (currentImages.isEmpty) {
@@ -604,10 +776,11 @@ class UserRepository {
           .select();
       if ((res as List).isNotEmpty) {
         updated = true;
-        debugPrint('>>> [UserRepository.addPortfolioImage] providers.portfolio_images updated SUCCESS');
+        debugPrint(
+            '>>> [UserRepository.addPortfolioImage] providers.portfolio_images updated SUCCESS');
       }
     } catch (e) {
-      debugPrint('>>> [UserRepository.addPortfolioImage] providers.portfolio_images update note: $e');
+      debugPrint('[UserRepository.addPortfolioImage]');
     }
 
     // 3. Try updating providers table with images column (for schemas using images)
@@ -622,10 +795,11 @@ class UserRepository {
           .select();
       if ((res as List).isNotEmpty) {
         updated = true;
-        debugPrint('>>> [UserRepository.addPortfolioImage] providers.images updated SUCCESS');
+        debugPrint(
+            '>>> [UserRepository.addPortfolioImage] providers.images updated SUCCESS');
       }
     } catch (e) {
-      debugPrint('>>> [UserRepository.addPortfolioImage] providers.images update note: $e');
+      debugPrint('[UserRepository.addPortfolioImage]');
     }
 
     // 4. If no providers row existed, upsert it now
@@ -649,18 +823,23 @@ class UserRepository {
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).select();
         updated = true;
-        debugPrint('>>> [UserRepository.addPortfolioImage] providers row created with portfolio image!');
+        debugPrint(
+            '>>> [UserRepository.addPortfolioImage] providers row created with portfolio image!');
       } catch (e) {
-        debugPrint('>>> [UserRepository.addPortfolioImage] providers upsert note: $e');
+        debugPrint('[UserRepository.addPortfolioImage]');
       }
     }
 
     // 5. Also sync to profiles table (best-effort)
     try {
-      await _supabase.from('profiles').update({'portfolio_images': currentImages}).or('id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+      await _supabase
+          .from('profiles')
+          .update({'portfolio_images': currentImages}).or(
+              'id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
     } catch (_) {
       try {
-        await _supabase.from('profiles').update({'images': currentImages}).or('id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+        await _supabase.from('profiles').update({'images': currentImages}).or(
+            'id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
       } catch (_) {}
     }
 
@@ -669,13 +848,15 @@ class UserRepository {
     _providersCache = null;
 
     if (!updated) {
-      throw Exception('Could not update provider portfolio in database. Please check your connection.');
+      throw Exception(
+          'Could not update provider portfolio in database. Please check your connection.');
     }
   }
 
   Future<void> removePortfolioImage(String uid, String imageUrl) async {
-    final userUuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
-    debugPrint('>>> [UserRepository.removePortfolioImage] Removing portfolio image for UID: $uid ($userUuid): $imageUrl');
+    final userUuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    debugPrint('[UserRepository.removePortfolioImage]');
 
     List<String> currentImages = [];
     try {
@@ -687,11 +868,14 @@ class UserRepository {
       if (provRes != null) {
         final raw = provRes['portfolio_images'] ?? provRes['images'];
         if (raw is List) {
-          currentImages = raw.map((e) => e?.toString().trim() ?? '').where((s) => s.startsWith('http')).toList();
+          currentImages = raw
+              .map((e) => e?.toString().trim() ?? '')
+              .where((s) => s.startsWith('http'))
+              .toList();
         }
       }
     } catch (e) {
-      debugPrint('>>> [UserRepository.removePortfolioImage] providers query note: $e');
+      debugPrint('[UserRepository.removePortfolioImage]');
     }
 
     if (currentImages.isEmpty) {
@@ -704,31 +888,31 @@ class UserRepository {
     currentImages.removeWhere((img) => img == imageUrl);
 
     try {
-      await _supabase
-          .from('providers')
-          .update({
-            'portfolio_images': currentImages,
-            'images': currentImages,
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+      await _supabase.from('providers').update({
+        'portfolio_images': currentImages,
+        'images': currentImages,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).or(
+          'id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
     } catch (_) {
       try {
-        await _supabase
-            .from('providers')
-            .update({
-              'portfolio_images': currentImages,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            })
-            .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+        await _supabase.from('providers').update({
+          'portfolio_images': currentImages,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }).or(
+            'id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
       } catch (_) {}
     }
 
     try {
-      await _supabase.from('profiles').update({'portfolio_images': currentImages}).or('id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+      await _supabase
+          .from('profiles')
+          .update({'portfolio_images': currentImages}).or(
+              'id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
     } catch (_) {
       try {
-        await _supabase.from('profiles').update({'images': currentImages}).or('id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+        await _supabase.from('profiles').update({'images': currentImages}).or(
+            'id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
       } catch (_) {}
     }
 
@@ -739,53 +923,56 @@ class UserRepository {
 
   /// Deactivates or anonymizes a user account safely according to Supabase foreign-key architecture.
   Future<void> deactivateOrDeleteAccount(String uid) async {
-    final userUuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    if (uid.trim().isEmpty) {
+      throw ArgumentError('Account identity is required.');
+    }
+    final userUuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
     final nowIso = DateTime.now().toUtc().toIso8601String();
-    debugPrint('>>> [UserRepository.deactivateOrDeleteAccount] Deactivating user $uid ($userUuid)');
+    debugPrint('[UserRepository.deactivateOrDeleteAccount]');
 
     // 1. Anonymize/deactivate profiles row
-    try {
-      final anonymizedProfile = {
-        'full_name': 'Deleted User',
-        'phone': '',
-        'avatar_url': null,
-        'role': 'deleted',
-        'updated_at': nowIso,
-      };
-      await _supabase.from('profiles').update(anonymizedProfile).eq('id', userUuid);
-      debugPrint('>>> [UserRepository.deactivateOrDeleteAccount] profiles deactivation SUCCESS');
-    } catch (e) {
-      debugPrint('>>> [UserRepository.deactivateOrDeleteAccount] profiles deactivation note: $e');
+    final anonymizedProfile = {
+      'full_name': 'Deleted User',
+      'email': '',
+      'phone': '',
+      'avatar_url': null,
+      'role': 'deleted',
+      'updated_at': nowIso,
+    };
+    final profiles = await _supabase
+        .from('profiles')
+        .update(anonymizedProfile)
+        .eq('id', userUuid)
+        .select('id');
+    if (profiles.isEmpty) {
+      throw StateError(
+          'Account cleanup could not be confirmed. Please try again.');
     }
+    invalidateCache();
 
     // 2. Deactivate provider record if exists
-    try {
-      final deactivatedProvider = {
-        'available': false,
-        'is_approved': false,
-        'is_blocked': true,
-        'business_name': 'Closed Provider',
-        'about': null,
-        'bio': null,
-        'skills': <String>[],
-        'images': <String>[],
-        'portfolio_images': <String>[],
-        'updated_at': nowIso,
-      };
-      await _supabase
-          .from('providers')
-          .update(deactivatedProvider)
-          .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
-      debugPrint('>>> [UserRepository.deactivateOrDeleteAccount] providers deactivation SUCCESS');
-    } catch (e) {
-      debugPrint('>>> [UserRepository.deactivateOrDeleteAccount] providers deactivation note: $e');
-    }
+    final deactivatedProvider = {
+      'available': false,
+      'is_approved': false,
+      'is_blocked': true,
+      'business_name': 'Closed Provider',
+      'about': null,
+      'bio': null,
+      'skills': <String>[],
+      'images': <String>[],
+      'portfolio_images': <String>[],
+      'updated_at': nowIso,
+    };
+    await _supabase.from('providers').update(deactivatedProvider).or(
+        'id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
+    debugPrint(
+        '>>> [UserRepository.deactivateOrDeleteAccount] providers deactivation SUCCESS');
 
     // 3. Remove location entry
-    try {
-      await _supabase.from('locations').delete().eq('user_id', userUuid);
-      debugPrint('>>> [UserRepository.deactivateOrDeleteAccount] locations removal SUCCESS');
-    } catch (_) {}
+    await _supabase.from('locations').delete().eq('user_id', userUuid);
+    debugPrint(
+        '>>> [UserRepository.deactivateOrDeleteAccount] locations removal SUCCESS');
   }
 
   /// Updates a provider's complete business profile across `profiles`, `providers`, and `locations`.
@@ -806,10 +993,15 @@ class UserRepository {
     String? priceRange,
     bool? available,
     String? avatarUrl,
+    String? countryCode,
+    double? serviceRadiusKm,
+    List<String>? serviceAreas,
   }) async {
-    final userUuid = UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    _validateCoverage(countryCode, serviceRadiusKm, serviceAreas);
+    final userUuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
     final nowIso = DateTime.now().toUtc().toIso8601String();
-    debugPrint('>>> [UserRepository.updateProviderBusinessProfile] Updating provider business profile for $uid ($userUuid)');
+    debugPrint('[UserRepository.updateProviderBusinessProfile]');
 
     _userCache.remove(uid);
     _userCache.remove(userUuid);
@@ -824,10 +1016,14 @@ class UserRepository {
       'updated_at': nowIso,
     };
     try {
-      await _supabase.from('profiles').update(profilePayload).eq('id', userUuid);
-      debugPrint('>>> [UserRepository.updateProviderBusinessProfile] profiles update SUCCESS');
+      await _supabase
+          .from('profiles')
+          .update(profilePayload)
+          .eq('id', userUuid);
+      debugPrint(
+          '>>> [UserRepository.updateProviderBusinessProfile] profiles update SUCCESS');
     } catch (e) {
-      debugPrint('>>> [UserRepository.updateProviderBusinessProfile] profiles update note: $e');
+      debugPrint('[UserRepository.updateProviderBusinessProfile]');
     }
 
     // 2. Sync to public.providers
@@ -846,18 +1042,30 @@ class UserRepository {
       if (yearsExperience != null) 'years_experience': yearsExperience,
       if (priceRange != null) 'price_range': priceRange.trim(),
       if (available != null) 'available': available,
+      if (countryCode != null) 'country_code': countryCode.trim().toUpperCase(),
+      if (countryCode != null)
+        'service_country': countryCode.trim().toUpperCase(),
+      if (serviceRadiusKm != null) 'service_radius_km': serviceRadiusKm,
+      if (serviceAreas != null) 'service_cities': serviceAreas,
       if (avatarUrl != null) 'avatar_url': avatarUrl,
       'updated_at': nowIso,
     };
     try {
-      await _supabase
+      final updated = await _supabase
           .from('providers')
           .update(providerPayload)
-          .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid');
-      debugPrint('>>> [UserRepository.updateProviderBusinessProfile] providers update SUCCESS');
+          .or('id.eq.$userUuid,user_id.eq.$userUuid,firebase_uid.eq.$uid,uid.eq.$uid')
+          .select('id');
+      if (updated.isEmpty) {
+        throw StateError('Provider service area could not be saved.');
+      }
+      debugPrint(
+          '>>> [UserRepository.updateProviderBusinessProfile] providers update SUCCESS');
     } catch (e) {
-      debugPrint('>>> [UserRepository.updateProviderBusinessProfile] providers update note: $e');
+      debugPrint('[UserRepository.updateProviderBusinessProfile]');
+      rethrow;
     }
+    invalidateCache();
 
     // 3. Sync to public.locations
     if (location != null && location.isNotEmpty) {
@@ -870,9 +1078,10 @@ class UserRepository {
       };
       try {
         await _supabase.from('locations').upsert(locPayload);
-        debugPrint('>>> [UserRepository.updateProviderBusinessProfile] locations upsert SUCCESS');
+        debugPrint(
+            '>>> [UserRepository.updateProviderBusinessProfile] locations upsert SUCCESS');
       } catch (e) {
-        debugPrint('>>> [UserRepository.updateProviderBusinessProfile] locations upsert note: $e');
+        debugPrint('[UserRepository.updateProviderBusinessProfile]');
       }
     }
   }

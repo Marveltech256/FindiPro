@@ -1,3 +1,5 @@
+import '../services/workflow_copy.dart';
+
 /// Represents an in-app notification in FindiPro matching public.notifications schema.
 class NotificationModel {
   final String id;
@@ -20,9 +22,21 @@ class NotificationModel {
     required this.createdAt,
   });
 
+  String get displayTitle => data?['i18n_key'] == 'work_request'
+      ? WorkflowCopy.text('New service request')
+      : data?['i18n_key'] == 'work_update'
+          ? WorkflowCopy.text('Job updated')
+          : data?['i18n_key'] == 'quotation_update'
+              ? WorkflowCopy.text('Quotation updated')
+              : title;
+  String get displayBody => ['work_request', 'work_update', 'quotation_update']
+          .contains(data?['i18n_key'])
+      ? WorkflowCopy.text('Open the service record to view its current status.')
+      : body;
   bool get isRead => readAt != null;
 
-  factory NotificationModel.fromMap(Map<String, dynamic> map, [String? fallbackId]) {
+  factory NotificationModel.fromMap(Map<String, dynamic> map,
+      [String? fallbackId]) {
     DateTime parseDate(dynamic d) {
       if (d is DateTime) return d;
       if (d is String) return DateTime.tryParse(d) ?? DateTime.now();
@@ -68,4 +82,3 @@ class NotificationModel {
     };
   }
 }
-

@@ -1,22 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../services/marketplace_format.dart';
 
 /// Represents a single itemized line in a quotation or invoice.
 class QuotationItem {
   final String description;
   final double quantity;
   final double unitPrice;
+  final String kind;
 
   const QuotationItem({
     required this.description,
     required this.quantity,
     required this.unitPrice,
+    this.kind = 'service',
   });
 
   double get total => quantity * unitPrice;
 
   Map<String, dynamic> toMap() => {
         'description': description,
+        'kind': kind,
         'quantity': quantity,
         'unit_price': unitPrice,
         'total': total,
@@ -24,9 +28,15 @@ class QuotationItem {
 
   factory QuotationItem.fromMap(Map<String, dynamic> map) {
     return QuotationItem(
+      kind: {'labor', 'materials', 'service'}.contains(map['kind'])
+          ? map['kind']
+          : 'service',
       description: (map['description'] ?? '').toString(),
-      quantity: (map['quantity'] is num) ? (map['quantity'] as num).toDouble() : 1.0,
-      unitPrice: (map['unit_price'] is num) ? (map['unit_price'] as num).toDouble() : 0.0,
+      quantity:
+          (map['quantity'] is num) ? (map['quantity'] as num).toDouble() : 1.0,
+      unitPrice: (map['unit_price'] is num)
+          ? (map['unit_price'] as num).toDouble()
+          : 0.0,
     );
   }
 }
@@ -56,6 +66,8 @@ class QuotationModel {
   final double tax;
   final double discount;
   final double totalAmount;
+  final int? estimatedDurationMinutes;
+  final String? jobId;
   final String? notes;
   final String? attachmentUrl;
   final bool isUploadedDocument;
@@ -88,6 +100,8 @@ class QuotationModel {
     this.discount = 0.0,
     this.totalAmount = 0.0,
     this.notes,
+    this.estimatedDurationMinutes,
+    this.jobId,
     this.attachmentUrl,
     this.isUploadedDocument = false,
     this.validUntil,
@@ -97,22 +111,20 @@ class QuotationModel {
         updatedAt = updatedAt ?? DateTime.now();
 
   String get formattedTotal {
-    final formatter = NumberFormat('#,###', 'en_US');
-    return '$currency ${formatter.format(totalAmount)}';
+    return MarketplaceFormat.money(totalAmount, currency);
   }
 
   String get formattedSubtotal {
-    final formatter = NumberFormat('#,###', 'en_US');
-    return '$currency ${formatter.format(subtotal)}';
+    return MarketplaceFormat.money(subtotal, currency);
   }
 
   String get formattedDate {
-    return DateFormat('MMM dd, yyyy').format(createdAt);
+    return DateFormat.yMMMd().format(createdAt.toLocal());
   }
 
   String? get formattedValidUntil {
     if (validUntil == null) return null;
-    return DateFormat('MMM dd, yyyy').format(validUntil!);
+    return DateFormat('MMM dd, yyyy').format(validUntil!.toLocal());
   }
 
   Color get statusColor {
@@ -179,6 +191,9 @@ class QuotationModel {
         'discount': discount,
         'total_amount': totalAmount,
         'notes': notes,
+        if (estimatedDurationMinutes != null)
+          'estimated_duration_minutes': estimatedDurationMinutes,
+        if (jobId != null) 'job_id': jobId,
         'attachment_url': attachmentUrl,
         'is_uploaded_document': isUploadedDocument,
         'valid_until': validUntil?.toIso8601String(),
@@ -197,7 +212,9 @@ class QuotationModel {
 
     return QuotationModel(
       id: (map['id'] ?? '').toString(),
-      quotationNumber: (map['quotation_number'] ?? 'Q-${DateTime.now().millisecondsSinceEpoch % 10000}').toString(),
+      quotationNumber: (map['quotation_number'] ??
+              'Q-${DateTime.now().millisecondsSinceEpoch % 10000}')
+          .toString(),
       clientId: (map['client_id'] ?? '').toString(),
       clientName: (map['client_name'] ?? 'Client').toString(),
       clientPhone: map['client_phone']?.toString(),
@@ -215,16 +232,29 @@ class QuotationModel {
       status: (map['status'] ?? 'requested').toString(),
       currency: (map['currency'] ?? 'UGX').toString(),
       items: parsedItems,
-      subtotal: (map['subtotal'] is num) ? (map['subtotal'] as num).toDouble() : 0.0,
+      subtotal:
+          (map['subtotal'] is num) ? (map['subtotal'] as num).toDouble() : 0.0,
       tax: (map['tax'] is num) ? (map['tax'] as num).toDouble() : 0.0,
-      discount: (map['discount'] is num) ? (map['discount'] as num).toDouble() : 0.0,
-      totalAmount: (map['total_amount'] is num) ? (map['total_amount'] as num).toDouble() : 0.0,
+      discount:
+          (map['discount'] is num) ? (map['discount'] as num).toDouble() : 0.0,
+      totalAmount: (map['total_amount'] is num)
+          ? (map['total_amount'] as num).toDouble()
+          : 0.0,
       notes: map['notes']?.toString(),
+      estimatedDurationMinutes:
+          int.tryParse('${map['estimated_duration_minutes']}'),
+      jobId: map['job_id']?.toString(),
       attachmentUrl: map['attachment_url']?.toString(),
       isUploadedDocument: map['is_uploaded_document'] == true,
-      validUntil: map['valid_until'] != null ? DateTime.tryParse(map['valid_until'].toString()) : null,
-      createdAt: map['created_at'] != null ? DateTime.tryParse(map['created_at'].toString()) ?? DateTime.now() : DateTime.now(),
-      updatedAt: map['updated_at'] != null ? DateTime.tryParse(map['updated_at'].toString()) ?? DateTime.now() : DateTime.now(),
+      validUntil: map['valid_until'] != null
+          ? DateTime.tryParse(map['valid_until'].toString())
+          : null,
+      createdAt: map['created_at'] != null
+          ? DateTime.tryParse(map['created_at'].toString()) ?? DateTime.now()
+          : DateTime.now(),
+      updatedAt: map['updated_at'] != null
+          ? DateTime.tryParse(map['updated_at'].toString()) ?? DateTime.now()
+          : DateTime.now(),
     );
   }
 }

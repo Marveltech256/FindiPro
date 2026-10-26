@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/config/supabase_config.dart';
 import '../../services/admin_service.dart';
+import 'admin_add_provider_screen.dart';
 
 class AdminUsersScreen extends StatefulWidget {
   final String? filterRole; // null for all, 'provider', or 'customer'
@@ -52,16 +53,21 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     final filteredUsers = _users.where((u) {
       final role = (u['role'] ?? 'customer').toString().toLowerCase();
       if (widget.filterRole != null && widget.filterRole!.isNotEmpty) {
-        if (widget.filterRole == 'provider' && role != 'provider' && role != 'technician') {
+        if (widget.filterRole == 'provider' &&
+            role != 'provider' &&
+            role != 'technician') {
           return false;
         }
-        if (widget.filterRole == 'customer' && role != 'customer' && role != 'client') {
+        if (widget.filterRole == 'customer' &&
+            role != 'customer' &&
+            role != 'client') {
           return false;
         }
       }
 
       if (_searchQuery.isNotEmpty) {
-        final name = (u['full_name'] ?? u['name'] ?? '').toString().toLowerCase();
+        final name =
+            (u['full_name'] ?? u['name'] ?? '').toString().toLowerCase();
         final email = (u['email'] ?? '').toString().toLowerCase();
         return name.contains(_searchQuery) || email.contains(_searchQuery);
       }
@@ -72,6 +78,16 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
       appBar: AppBar(
         title: Text(title),
         actions: [
+          if (widget.filterRole != 'customer')
+            IconButton(
+              icon: const Icon(Icons.person_add_alt_1),
+              tooltip: 'Add Service Provider',
+              onPressed: () async {
+                await Navigator.push<bool>(context, MaterialPageRoute(
+                    builder: (_) => const AdminAddProviderScreen()));
+                if (mounted) await _loadUsers();
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: _loadUsers,
@@ -81,16 +97,32 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
       ),
       body: Column(
         children: [
+          if (widget.filterRole == 'provider')
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: SizedBox(width: double.infinity, child: FilledButton.icon(
+                icon: const Icon(Icons.person_add_alt_1),
+                label: const Text('Add Service Provider'),
+                onPressed: () async {
+                  await Navigator.push<bool>(context, MaterialPageRoute(
+                      builder: (_) => const AdminAddProviderScreen()));
+                  if (mounted) await _loadUsers();
+                },
+              )),
+            ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: TextField(
               decoration: InputDecoration(
                 hintText: 'Search by name or email...',
                 prefixIcon: const Icon(Icons.search),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                border:
+                    OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               ),
-              onChanged: (val) => setState(() => _searchQuery = val.trim().toLowerCase()),
+              onChanged: (val) =>
+                  setState(() => _searchQuery = val.trim().toLowerCase()),
             ),
           ),
           Expanded(
@@ -116,21 +148,44 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                             itemCount: filteredUsers.length,
                             itemBuilder: (context, index) {
                               final user = filteredUsers[index];
-                              final name = (user['full_name'] ?? user['name'] ?? 'User').toString();
+                              final name =
+                                  (user['full_name'] ?? user['name'] ?? 'User')
+                                      .toString();
                               final email = (user['email'] ?? '').toString();
                               final id = user['id'].toString();
-                              final role = (user['role'] ?? 'customer').toString().toLowerCase();
-                              final isProvider = role == 'provider' || role == 'technician';
-                              final plan = (user['plan'] ?? (user['is_premium'] == true || user['premium'] == true ? 'premium' : (user['is_verified'] == true || user['verified'] == true ? 'verified' : 'basic'))).toString().toLowerCase();
+                              final role = (user['role'] ?? 'customer')
+                                  .toString()
+                                  .toLowerCase();
+                              final isProvider =
+                                  role == 'provider' || role == 'technician';
+                              final plan = (user['plan'] ??
+                                      (user['is_premium'] == true ||
+                                              user['premium'] == true
+                                          ? 'premium'
+                                          : (user['is_verified'] == true ||
+                                                  user['verified'] == true
+                                              ? 'verified'
+                                              : 'basic')))
+                                  .toString()
+                                  .toLowerCase();
                               final isBlocked = user['is_blocked'] == true;
-                              final isVerified = user['is_verified'] == true || user['verified'] == true || (user['verification_status'] ?? '').toString().toLowerCase() == 'approved';
-                              final isPremium = plan == 'premium' || user['is_premium'] == true || user['premium'] == true;
+                              final isVerified =
+                                  (user['verification_status'] ?? '')
+                                          .toString()
+                                          .toLowerCase() ==
+                                      'approved';
+                              final isPremium = plan == 'premium' ||
+                                  user['is_premium'] == true ||
+                                  user['premium'] == true;
 
                               return Card(
-                                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                margin: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 4),
                                 child: ListTile(
                                   leading: CircleAvatar(
-                                    child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'U'),
+                                    child: Text(name.isNotEmpty
+                                        ? name[0].toUpperCase()
+                                        : 'U'),
                                   ),
                                   title: Row(
                                     children: [
@@ -140,56 +195,81 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                             Flexible(
                                               child: Text(
                                                 name,
-                                                style: const TextStyle(fontWeight: FontWeight.w700),
+                                                style: const TextStyle(
+                                                    fontWeight:
+                                                        FontWeight.w700),
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
                                             if (isPremium) ...[
                                               const SizedBox(width: 4),
-                                              const Icon(Icons.stars_rounded, size: 16, color: Color(0xFFF59E0B)),
+                                              const Icon(Icons.stars_rounded,
+                                                  size: 16,
+                                                  color: Color(0xFFF59E0B)),
                                             ] else if (isVerified) ...[
                                               const SizedBox(width: 4),
-                                              const Icon(Icons.verified, size: 16, color: Color(0xFF3B82F6)),
+                                              const Icon(Icons.verified,
+                                                  size: 16,
+                                                  color: Color(0xFF3B82F6)),
                                             ],
                                           ],
                                         ),
                                       ),
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
                                         decoration: BoxDecoration(
                                           color: isProvider
                                               ? (isPremium
-                                                  ? const Color(0xFFF59E0B).withAlpha(30)
-                                                  : const Color(0xFF06B6D4).withAlpha(30))
-                                              : theme.colorScheme.surfaceContainerHighest,
-                                          borderRadius: BorderRadius.circular(8),
+                                                  ? const Color(0xFFF59E0B)
+                                                      .withAlpha(30)
+                                                  : const Color(0xFF06B6D4)
+                                                      .withAlpha(30))
+                                              : theme.colorScheme
+                                                  .surfaceContainerHighest,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
                                         ),
                                         child: Text(
-                                          isProvider ? (isPremium ? 'PREMIUM 🌟' : (isVerified ? 'VERIFIED 🛡️' : 'PROVIDER')) : role.toUpperCase(),
+                                          isProvider
+                                              ? (isPremium
+                                                  ? 'PREMIUM 🌟'
+                                                  : (isVerified
+                                                      ? 'VERIFIED 🛡️'
+                                                      : 'PROVIDER'))
+                                              : role.toUpperCase(),
                                           style: TextStyle(
                                             fontSize: 10,
                                             fontWeight: FontWeight.w700,
                                             color: isProvider
-                                                ? (isPremium ? const Color(0xFFD97706) : const Color(0xFF06B6D4))
-                                                : theme.colorScheme.onSurfaceVariant,
+                                                ? (isPremium
+                                                    ? const Color(0xFFD97706)
+                                                    : const Color(0xFF06B6D4))
+                                                : theme.colorScheme
+                                                    .onSurfaceVariant,
                                           ),
                                         ),
                                       ),
                                     ],
                                   ),
                                   subtitle: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       if (email.isNotEmpty) Text(email),
                                       const SizedBox(height: 2),
                                       Row(
                                         children: [
                                           Text(
-                                            isBlocked ? 'Status: BLOCKED 🛑' : 'Status: ACTIVE ✅',
+                                            isBlocked
+                                                ? 'Status: BLOCKED 🛑'
+                                                : 'Status: ACTIVE ✅',
                                             style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w600,
-                                              color: isBlocked ? Colors.red : Colors.green,
+                                              color: isBlocked
+                                                  ? Colors.red
+                                                  : Colors.green,
                                             ),
                                           ),
                                           if (isProvider) ...[
@@ -199,7 +279,9 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                               style: TextStyle(
                                                 fontSize: 12,
                                                 fontWeight: FontWeight.bold,
-                                                color: isPremium ? const Color(0xFFD97706) : Colors.blueGrey,
+                                                color: isPremium
+                                                    ? const Color(0xFFD97706)
+                                                    : Colors.blueGrey,
                                               ),
                                             ),
                                           ],
@@ -213,26 +295,37 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                         if (value == 'assign_badge') {
                                           _showAssignPlanModal(user);
                                         } else if (value == 'block') {
-                                          await _adminService.blockUser(id, true);
+                                          await _adminService.blockUser(
+                                              id, true);
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(content: Text('$name has been blocked.')),
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(
+                                                  content: Text(
+                                                      '$name has been blocked.')),
                                             );
                                           }
                                           _loadUsers();
                                         } else if (value == 'unblock') {
-                                          await _adminService.blockUser(id, false);
+                                          await _adminService.blockUser(
+                                              id, false);
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(content: Text('$name has been unblocked.')),
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(
+                                                  content: Text(
+                                                      '$name has been unblocked.')),
                                             );
                                           }
                                           _loadUsers();
                                         }
                                       } catch (e) {
                                         if (context.mounted) {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Failed to update user status.')),
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                                content: Text(
+                                                    'Failed to update user status.')),
                                           );
                                         }
                                       }
@@ -242,7 +335,9 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                         value: 'assign_badge',
                                         child: Row(
                                           children: [
-                                            Icon(Icons.workspace_premium, color: Color(0xFFF59E0B), size: 18),
+                                            Icon(Icons.workspace_premium,
+                                                color: Color(0xFFF59E0B),
+                                                size: 18),
                                             SizedBox(width: 8),
                                             Text('Assign Plan & Badge'),
                                           ],
@@ -275,14 +370,22 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     final name = (user['full_name'] ?? user['name'] ?? 'User').toString();
     final uid = user['id'].toString();
     String selectedPlan = (user['plan'] ?? 'premium').toString().toLowerCase();
-    bool isVerified = user['is_verified'] == true || user['verified'] == true || (user['verification_status'] ?? '').toString().toLowerCase() == 'approved';
-    bool isPremium = selectedPlan == 'premium' || user['is_premium'] == true || user['premium'] == true;
-    String verificationStatus = (user['verification_status'] ?? (isVerified ? 'approved' : 'none')).toString().toLowerCase();
+    bool isVerified =
+        (user['verification_status'] ?? '').toString().toLowerCase() ==
+            'approved';
+    bool isPremium = selectedPlan == 'premium' ||
+        user['is_premium'] == true ||
+        user['premium'] == true;
+    String verificationStatus =
+        (user['verification_status'] ?? (isVerified ? 'approved' : 'none'))
+            .toString()
+            .toLowerCase();
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface,
+      backgroundColor: Theme.of(context).cardTheme.color ??
+          Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -313,12 +416,13 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Manage Badge & Tier for $name',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      'Manage Plan for $name',
+                      style: const TextStyle(
+                          fontSize: 18, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Directly grant or revoke subscription tier and verification badges:',
+                      'Manage the subscription tier. Identity is reviewed through Verification Requests.',
                       style: TextStyle(fontSize: 13, color: Colors.grey),
                     ),
                     const SizedBox(height: 16),
@@ -328,23 +432,30 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                         side: BorderSide(
-                          color: selectedPlan == 'premium' ? const Color(0xFFF59E0B) : Colors.grey.shade300,
+                          color: selectedPlan == 'premium'
+                              ? const Color(0xFFF59E0B)
+                              : Colors.grey.shade300,
                           width: selectedPlan == 'premium' ? 2 : 1,
                         ),
                       ),
-                      leading: const Icon(Icons.stars_rounded, color: Color(0xFFF59E0B), size: 28),
-                      title: const Text('Premium Tier (Golden Badge)', style: TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: const Text('Gold badge, analytics dashboard, top ranking & unlimited services'),
+                      leading: const Icon(Icons.stars_rounded,
+                          color: Color(0xFFF59E0B), size: 28),
+                      title: const Text('Premium Tier (Golden Badge)',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text(
+                          'Gold badge, analytics dashboard, top ranking & unlimited services'),
                       trailing: Icon(
-                        selectedPlan == 'premium' ? Icons.check_circle : Icons.circle_outlined,
-                        color: selectedPlan == 'premium' ? const Color(0xFFF59E0B) : Colors.grey,
+                        selectedPlan == 'premium'
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        color: selectedPlan == 'premium'
+                            ? const Color(0xFFF59E0B)
+                            : Colors.grey,
                       ),
                       onTap: () {
                         setModalState(() {
                           selectedPlan = 'premium';
                           isPremium = true;
-                          isVerified = true;
-                          verificationStatus = 'approved';
                         });
                       },
                     ),
@@ -353,23 +464,30 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                         side: BorderSide(
-                          color: selectedPlan == 'verified' ? const Color(0xFF3B82F6) : Colors.grey.shade300,
+                          color: selectedPlan == 'verified'
+                              ? const Color(0xFF3B82F6)
+                              : Colors.grey.shade300,
                           width: selectedPlan == 'verified' ? 2 : 1,
                         ),
                       ),
-                      leading: const Icon(Icons.verified, color: Color(0xFF3B82F6), size: 28),
-                      title: const Text('Verified / Pro Tier (Blue Badge)', style: TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: const Text('Blue verification checkmark, verified search filter & max 5 images'),
+                      leading: const Icon(Icons.verified,
+                          color: Color(0xFF3B82F6), size: 28),
+                      title: const Text('Pro Tier',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text(
+                          'Plan benefits; identity review is separate'),
                       trailing: Icon(
-                        selectedPlan == 'verified' ? Icons.check_circle : Icons.circle_outlined,
-                        color: selectedPlan == 'verified' ? const Color(0xFF3B82F6) : Colors.grey,
+                        selectedPlan == 'verified'
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        color: selectedPlan == 'verified'
+                            ? const Color(0xFF3B82F6)
+                            : Colors.grey,
                       ),
                       onTap: () {
                         setModalState(() {
                           selectedPlan = 'verified';
                           isPremium = false;
-                          isVerified = true;
-                          verificationStatus = 'approved';
                         });
                       },
                     ),
@@ -378,41 +496,46 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                         side: BorderSide(
-                          color: selectedPlan == 'basic' ? Colors.blueGrey : Colors.grey.shade300,
+                          color: selectedPlan == 'basic'
+                              ? Colors.blueGrey
+                              : Colors.grey.shade300,
                           width: selectedPlan == 'basic' ? 2 : 1,
                         ),
                       ),
-                      leading: const Icon(Icons.circle_outlined, color: Colors.grey, size: 28),
-                      title: const Text('Basic Tier (Standard)', style: TextStyle(fontWeight: FontWeight.bold)),
+                      leading: const Icon(Icons.circle_outlined,
+                          color: Colors.grey, size: 28),
+                      title: const Text('Basic Tier (Standard)',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
                       subtitle: const Text('No badges, basic service limits'),
                       trailing: Icon(
-                        selectedPlan == 'basic' ? Icons.check_circle : Icons.circle_outlined,
-                        color: selectedPlan == 'basic' ? Colors.blueGrey : Colors.grey,
+                        selectedPlan == 'basic'
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        color: selectedPlan == 'basic'
+                            ? Colors.blueGrey
+                            : Colors.grey,
                       ),
                       onTap: () {
                         setModalState(() {
                           selectedPlan = 'basic';
                           isPremium = false;
-                          isVerified = false;
-                          verificationStatus = 'none';
                         });
                       },
                     ),
                     const SizedBox(height: 12),
                     SwitchListTile.adaptive(
                       title: const Text('Golden Premium Badge Active'),
-                      subtitle: const Text('Forces the golden star badge on profile & listings'),
+                      subtitle: const Text(
+                          'Forces the golden star badge on profile & listings'),
                       value: isPremium,
                       onChanged: (val) => setModalState(() => isPremium = val),
                     ),
                     SwitchListTile.adaptive(
                       title: const Text('Blue Verified Checkmark Active'),
-                      subtitle: const Text('Marks identity as verified'),
+                      subtitle:
+                          const Text('Managed through Verification Requests'),
                       value: isVerified,
-                      onChanged: (val) => setModalState(() {
-                        isVerified = val;
-                        verificationStatus = val ? 'approved' : 'none';
-                      }),
+                      onChanged: null,
                     ),
                     const SizedBox(height: 20),
                     SizedBox(
@@ -422,7 +545,8 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF0F172A),
                           foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
                         ),
                         onPressed: () async {
                           Navigator.pop(modalCtx);
@@ -437,7 +561,8 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text('Updated $name to ${selectedPlan.toUpperCase()} successfully!'),
+                                  content: Text(
+                                      'Updated $name to ${selectedPlan.toUpperCase()} successfully!'),
                                   backgroundColor: const Color(0xFF10B981),
                                 ),
                               );
@@ -446,12 +571,16 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                           } catch (e) {
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Failed to update provider plan.')),
+                                const SnackBar(
+                                    content: Text(
+                                        'Failed to update provider plan.')),
                               );
                             }
                           }
                         },
-                        child: const Text('Save & Apply Badge', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        child: const Text('Save Plan',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.bold)),
                       ),
                     ),
                   ],

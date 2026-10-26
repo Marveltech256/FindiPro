@@ -1,4 +1,9 @@
+import 'package:flutter/foundation.dart';
+import '../../web/marketplace_page.dart';
+import '../../services/workflow_copy.dart';
+import '../../services/account_snapshot_store.dart';
 import 'dart:async';
+import '../../core/widgets/top_language_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:geolocator/geolocator.dart';
@@ -11,6 +16,9 @@ import '../notifications/notifications_screen.dart';
 import '../../core/utils/category_icons.dart';
 import '../../repositories/notification_repository.dart';
 import '../../services/analytics_service.dart';
+import '../../services/provider_discovery_controller.dart';
+import '../../services/country_detection_service.dart';
+import '../../services/country_transition_service.dart';
 
 class ExploreScreen extends StatefulWidget {
   const ExploreScreen({super.key});
@@ -19,12 +27,17 @@ class ExploreScreen extends StatefulWidget {
   State<ExploreScreen> createState() => _ExploreScreenState();
 }
 
-class _ExploreScreenState extends State<ExploreScreen> {
+class _ExploreScreenState extends State<ExploreScreen>
+    with WidgetsBindingObserver {
   Position? _position;
   bool _locationLoading = false;
   final TextEditingController _search = TextEditingController();
   final _repo = UserRepository();
-  final _locationService = LocationService();
+  final _countryService = CountryDetectionService();
+  Timer? _travelRefresh;
+  final _scroll = ScrollController();
+  final _webLocation = TextEditingController();
+  late final ProviderDiscoveryController _discovery;
   UserModel? _me;
   final _categories = const [
     'Plumbing',
@@ -40,6 +53,43 @@ class _ExploreScreenState extends State<ExploreScreen> {
     'IT & Technology',
     'Other'
   ];
+  Timer? _searchTimer;
+  List<String> _recentSearches = [];
+  String _searchAccount() => FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+  Future<void> _restoreSearches() async {
+    final actor = _searchAccount();
+    final saved = await AccountSnapshotStore().load(actor, 'recent_searches');
+    if (mounted && actor == _searchAccount()) {
+      setState(() => _recentSearches =
+          saved is List ? saved.whereType<String>().take(5).toList() : []);
+    }
+  }
+
+  void _rememberSearch(String value) {
+    _searchTimer?.cancel();
+    final actor = _searchAccount();
+    final term = value.trim();
+    if (term.length < 3 || term.length > 100) return;
+    _searchTimer = Timer(const Duration(milliseconds: 600), () async {
+      if (!mounted || actor != _searchAccount()) return;
+      setState(() => _recentSearches = [
+            term,
+            ..._recentSearches
+                .where((s) => s.toLowerCase() != term.toLowerCase())
+          ].take(5).toList());
+      try {
+        await AccountSnapshotStore()
+            .save(actor, 'recent_searches', _recentSearches);
+      } catch (_) {}
+      await AnalyticsService().trackSearch(query: term);
+    });
+  }
+
+  String? _webCountry;
+  String? _webCategory;
+  DiscoveryContext get _currentDiscoveryContext => kIsWeb && _webCountry != null
+      ? DiscoveryContext(_webCountry!)
+      : DiscoveryContext.current();
   String _searchQuery = '';
   String _locationQuery = '';
 
@@ -48,12 +98,29 @@ class _ExploreScreenState extends State<ExploreScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _discovery = ProviderDiscoveryController(context: _currentDiscoveryContext);
+    _scroll.addListener(() {
+      if (_scroll.hasClients && _scroll.position.extentAfter < 500) {
+        _discovery.loadNext();
+      }
+    });
+    _countryService.addListener(_syncDiscoveryContext);
+    _travelRefresh = Timer.periodic(const Duration(minutes: 5), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _useLocation(requestPermission: false);
+      }
+    });
     _useLocation();
     _loadMe();
+    _restoreSearches();
 
     _authSub = FirebaseAuth.instance.authStateChanges().listen((_) {
       if (mounted) {
+        _searchTimer?.cancel();
+        _restoreSearches();
         _loadMe();
+        unawaited(_discovery.reload(context: _currentDiscoveryContext));
       }
     });
   }
@@ -65,51 +132,102 @@ class _ExploreScreenState extends State<ExploreScreen> {
       return;
     }
     final me = await _repo.getUser(uid);
-    if (mounted) {
+    if (mounted && FirebaseAuth.instance.currentUser?.uid == uid) {
       setState(() => _me = me);
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _travelRefresh?.cancel();
+    _countryService.removeListener(_syncDiscoveryContext);
+    _discovery.dispose();
+    _scroll.dispose();
+    _webLocation.dispose();
     _authSub?.cancel();
+    _searchTimer?.cancel();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _useLocation() async {
+  void _syncDiscoveryContext() {
+    if (!mounted || _locationLoading || _countryService.isDetecting) return;
+    final next = _currentDiscoveryContext;
+    setState(() => _position = _countryService.currentPosition);
+    if (next != _discovery.context) unawaited(_discovery.reload(context: next));
+  }
+
+  Future<void> _useLocation({bool requestPermission = true}) async {
+    if (!mounted || _locationLoading) return;
     setState(() => _locationLoading = true);
-    final p = await _locationService.getCurrentLocation();
-    if (mounted) {
-      setState(() {
-        _position = p;
-        _locationLoading = false;
-      });
+    try {
+      final signal = await _countryService.detectCountry(
+          forceRefresh: true, requestPermission: requestPermission);
+      if (signal.countryCode.isNotEmpty) {
+        await CountryTransitionService().updateCountry(signal.countryCode);
+      }
+      if (mounted) {
+        setState(() => _position = _countryService.currentPosition);
+        await _discovery.reload(context: _currentDiscoveryContext);
+      }
+    } finally {
+      if (mounted) setState(() => _locationLoading = false);
+    }
+  }
+
+  String get _locationLabel {
+    final signal = _countryService.latestSignal;
+    if (_position != null) return 'Showing providers near your location';
+    if (signal == null || signal.countryCode.isEmpty) {
+      return 'Could not determine your country. Retry location.';
+    }
+    if (signal.source == DetectionSource.ipGeo) {
+      return 'Approximate area: ${signal.city ?? signal.countryName ?? signal.countryCode}';
+    }
+    return 'Showing providers in ${signal.countryName ?? signal.countryCode} (location unconfirmed)';
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _useLocation(requestPermission: false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) return _buildWebsite();
     return Scaffold(
       body: SafeArea(
         child: StreamBuilder<List<UserModel>>(
-          stream: _repo.getProvidersStream(),
+          stream: _discovery.stream,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+            if (snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
             }
             if (snapshot.hasError) {
-              return Center(child: Text('Could not load providers. ${snapshot.error}'));
+              return Center(
+                  child: Text('Could not load providers. ${snapshot.error}'));
             }
 
             final rawProviders = snapshot.data ?? [];
-            final sortedProviders = LocationService.sortProvidersByDistance(rawProviders, _position);
+            final signal = _countryService.latestSignal;
+            final sortedProviders = LocationService.sortProvidersByDistance(
+                rawProviders, _position,
+                approximateAreas: [
+                  signal?.neighborhood,
+                  signal?.city,
+                  signal?.region
+                ].whereType<String>().toList());
 
             return RefreshIndicator(
               onRefresh: () async {
                 await Future.wait([_useLocation(), _loadMe()]);
               },
               child: ListView(
+                controller: _scroll,
                 padding: const EdgeInsets.all(20),
                 children: [
                   Row(
@@ -120,18 +238,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           children: [
                             Text(
                               'Hello ${(_me != null && _me!.name.isNotEmpty ? _me!.name.split(' ').first : null) ?? FirebaseAuth.instance.currentUser?.displayName?.split(' ').first ?? 'there'} 👋',
-                              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
+                              style: const TextStyle(
+                                  fontSize: 26, fontWeight: FontWeight.w700),
                             ),
                             const SizedBox(height: 6),
                             Row(
                               children: [
-                                const Icon(Icons.location_on, size: 18, color: Color(0xFF06B6D4)),
+                                const Icon(Icons.location_on,
+                                    size: 18, color: Color(0xFF06B6D4)),
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
-                                    _position == null
-                                        ? 'Location unavailable (showing all providers)'
-                                        : 'Showing providers near your location',
+                                    _locationLabel,
                                   ),
                                 ),
                               ],
@@ -139,9 +257,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           ],
                         ),
                       ),
+                      const TopLanguagePicker(),
                       StreamBuilder<int>(
                         stream: FirebaseAuth.instance.currentUser?.uid != null
-                            ? NotificationRepository().getUnreadCountStream(FirebaseAuth.instance.currentUser!.uid)
+                            ? NotificationRepository().getUnreadCountStream(
+                                FirebaseAuth.instance.currentUser!.uid)
                             : Stream.value(0),
                         builder: (context, notifSnapshot) {
                           final unread = notifSnapshot.data ?? 0;
@@ -149,11 +269,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
                             alignment: Alignment.topRight,
                             children: [
                               IconButton(
-                                icon: const Icon(Icons.notifications_outlined, size: 28),
+                                icon: const Icon(Icons.notifications_outlined,
+                                    size: 28),
                                 onPressed: () {
                                   Navigator.push(
                                     context,
-                                    MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const NotificationsScreen()),
                                   );
                                 },
                               ),
@@ -167,7 +290,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                       color: Colors.red,
                                       shape: BoxShape.circle,
                                     ),
-                                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                                    constraints: const BoxConstraints(
+                                        minWidth: 16, minHeight: 16),
                                     child: Text(
                                       unread > 9 ? '9+' : '$unread',
                                       style: const TextStyle(
@@ -188,31 +312,41 @@ class _ExploreScreenState extends State<ExploreScreen> {
                         child: SizedBox(
                           width: 42,
                           height: 42,
-                          child: (_me?.photoUrl != null && _me!.photoUrl!.isNotEmpty)
+                          child: (_me?.photoUrl != null &&
+                                  _me!.photoUrl!.isNotEmpty)
                               ? Image.network(
                                   _me!.photoUrl!,
                                   width: 42,
                                   height: 42,
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) => Container(
-                                    color: const Color(0xFF06B6D4).withAlpha(30),
-                                    child: const Icon(Icons.person, color: Color(0xFF06B6D4)),
+                                    color:
+                                        const Color(0xFF06B6D4).withAlpha(30),
+                                    child: const Icon(Icons.person,
+                                        color: Color(0xFF06B6D4)),
                                   ),
                                 )
                               : Container(
                                   color: const Color(0xFF06B6D4).withAlpha(30),
-                                  child: const Icon(Icons.person, color: Color(0xFF06B6D4)),
+                                  child: const Icon(Icons.person,
+                                      color: Color(0xFF06B6D4)),
                                 ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 22),
+                  if (_discovery.showingCached)
+                    const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                            'Offline or reconnecting: cached providers. Availability may have changed. Pull to refresh.')),
                   // Search Fields
                   TextField(
                     controller: _search,
                     decoration: InputDecoration(
-                      hintText: 'Search services or providers',
+                      hintText:
+                          WorkflowCopy.text('Search services or providers'),
                       prefixIcon: const Icon(Icons.search),
                       filled: true,
                       border: OutlineInputBorder(
@@ -222,9 +356,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     ),
                     onChanged: (value) {
                       setState(() => _searchQuery = value);
-                      if (value.trim().length >= 3) {
-                        AnalyticsService().trackSearch(query: value);
-                      }
+                      _rememberSearch(value);
                     },
                   ),
                   const SizedBox(height: 8),
@@ -235,20 +367,38 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       children: [
                         const Padding(
                           padding: EdgeInsets.only(right: 6, top: 6),
-                          child: Text('Suggested:', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w600)),
+                          child: Text('Suggested:',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.grey,
+                                  fontWeight: FontWeight.w600)),
                         ),
-                        ...['Plumbing', 'Electrical', 'Cleaning', 'Mechanic', 'Painting', 'Ntinda', 'Kampala'].map((s) => Padding(
+                        ...{
+                          ..._recentSearches,
+                          'Plumbing',
+                          'Electrical',
+                          'Cleaning',
+                          'Mechanic',
+                          'Painting',
+                          'Ntinda',
+                          'Kampala'
+                        }.map((s) => Padding(
                               padding: const EdgeInsets.only(right: 6),
                               child: ActionChip(
-                                label: Text(s, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500)),
+                                label: Text(WorkflowCopy.text(s),
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500)),
                                 padding: EdgeInsets.zero,
                                 visualDensity: VisualDensity.compact,
                                 backgroundColor: Theme.of(context).cardColor,
-                                side: BorderSide(color: const Color(0xFF06B6D4).withAlpha(50)),
+                                side: BorderSide(
+                                    color:
+                                        const Color(0xFF06B6D4).withAlpha(50)),
                                 onPressed: () {
                                   _search.text = s;
                                   setState(() => _searchQuery = s);
-                                  AnalyticsService().trackSearch(query: s);
+                                  _rememberSearch(s);
                                 },
                               ),
                             )),
@@ -268,7 +418,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       suffixIcon: IconButton(
                         onPressed: _useLocation,
                         icon: _locationLoading
-                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
                             : const Icon(Icons.my_location),
                       ),
                     ),
@@ -281,14 +435,18 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     padding: const EdgeInsets.all(22),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(24),
-                      gradient: const LinearGradient(colors: [Color(0xFF0F172A), Color(0xFF06B6D4)]),
+                      gradient: const LinearGradient(
+                          colors: [Color(0xFF0F172A), Color(0xFF06B6D4)]),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
                           'Find trusted experts nearby',
-                          style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700),
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700),
                         ),
                         const SizedBox(height: 8),
                         const Text(
@@ -328,14 +486,21 @@ class _ExploreScreenState extends State<ExploreScreen> {
                         provider.name,
                         provider.category ?? '',
                         provider.location ?? '',
+                        ...provider.serviceAreas,
+                        ...provider.serviceRegions,
                         provider.businessName ?? '',
                         provider.about ?? '',
                         ...provider.skills
                       ].join(' ').toLowerCase();
 
-                      final matchesSearch = search.isEmpty || hay.contains(search);
+                      final matchesSearch =
+                          search.isEmpty || hay.contains(search);
                       final matchesLocation = location.isEmpty ||
-                          (provider.location ?? '').toLowerCase().contains(location);
+                          [
+                            provider.location ?? '',
+                            ...provider.serviceAreas,
+                            ...provider.serviceRegions
+                          ].join(' ').toLowerCase().contains(location);
 
                       return matchesSearch && matchesLocation;
                     }).toList();
@@ -346,9 +511,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
                         child: Center(
                           child: Column(
                             children: [
-                              Icon(Icons.search_off, size: 48, color: Colors.grey.shade400),
+                              Icon(Icons.search_off,
+                                  size: 48, color: Colors.grey.shade400),
                               const SizedBox(height: 10),
-                              const Text('No providers match your search.', style: TextStyle(color: Colors.grey)),
+                              const Text('No providers match your search.',
+                                  style: TextStyle(color: Colors.grey)),
                             ],
                           ),
                         ),
@@ -356,7 +523,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     }
 
                     return Column(
-                      children: filteredProviders.map((p) => _providerCard(context, p)).toList(),
+                      children: filteredProviders
+                          .map((p) => _providerCard(context, p))
+                          .toList(),
                     );
                   }),
                 ],
@@ -369,12 +538,89 @@ class _ExploreScreenState extends State<ExploreScreen> {
   }
 
   Widget _title(String t) => Row(children: [
-        Expanded(child: Text(t, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
+        Expanded(
+            child: Text(t,
+                style: const TextStyle(
+                    fontSize: 20, fontWeight: FontWeight.w700))),
         if (t == 'Categories') const SizedBox(),
       ]);
 
+  Widget _buildWebsite() => StreamBuilder<List<UserModel>>(
+      stream: _discovery.stream,
+      builder: (context, snapshot) {
+        final signal = _countryService.latestSignal;
+        final providers = LocationService.sortProvidersByDistance(
+            snapshot.data ?? [], _webCountry == null ? _position : null,
+            approximateAreas: _webCountry == null
+                ? [signal?.city, signal?.region].whereType<String>().toList()
+                : []);
+        final visible = providers.where((p) {
+          final hay = [
+            p.name,
+            p.category ?? '',
+            p.location ?? '',
+            p.businessName ?? '',
+            p.about ?? '',
+            ...p.skills,
+            ...p.serviceAreas,
+            ...p.serviceRegions
+          ].join(' ').toLowerCase();
+          final places = [
+            p.location ?? '',
+            ...p.serviceAreas,
+            ...p.serviceRegions
+          ].join(' ').toLowerCase();
+          return hay.contains(_searchQuery.toLowerCase()) &&
+              places.contains(_locationQuery.toLowerCase()) &&
+              (_webCategory == null ||
+                  (p.category ?? '')
+                      .toLowerCase()
+                      .contains(_webCategory!.toLowerCase()));
+        }).toList();
+        return MarketplacePage(
+          providers: visible,
+          categories: _categories,
+          selectedCategory: _webCategory,
+          countryCode: _webCountry ?? signal?.countryCode ?? '',
+          locationLabel: _webCountry == null
+              ? _locationLabel
+              : 'Browsing the selected country',
+          searchController: _search,
+          locationController: _webLocation,
+          scrollController: _scroll,
+          loading: snapshot.connectionState == ConnectionState.waiting &&
+              !snapshot.hasData,
+          error: snapshot.hasError,
+          cached: _discovery.showingCached,
+          hasMore: _discovery.hasMore,
+          onSearch: (v) {
+            setState(() => _searchQuery = v);
+            _rememberSearch(v);
+          },
+          onLocationSearch: (v) => setState(() => _locationQuery = v),
+          onCategory: (v) => setState(() => _webCategory = v),
+          onCountry: (v) {
+            setState(() => _webCountry = v);
+            unawaited(_discovery.reload(context: _currentDiscoveryContext));
+          },
+          onLocate: () {
+            setState(() => _webCountry = null);
+            _useLocation();
+          },
+          onRetry: () => _discovery.reload(context: _currentDiscoveryContext),
+          onMore: () => _discovery.loadNext(),
+          onProvider: (p) => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => ProviderDetailScreen(provider: p))),
+        );
+      });
+
   Widget _categoryTile(BuildContext c, String name) => InkWell(
-        onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => CategoryProvidersScreen(category: name))),
+        onTap: () => Navigator.push(
+            c,
+            MaterialPageRoute(
+                builder: (_) => CategoryProvidersScreen(category: name))),
         borderRadius: BorderRadius.circular(18),
         child: Container(
           width: 110,
@@ -389,19 +635,22 @@ class _ExploreScreenState extends State<ExploreScreen> {
                 offset: const Offset(0, 2),
               ),
             ],
-            border: Border.all(color: Theme.of(context).dividerColor.withAlpha(40)),
+            border:
+                Border.all(color: Theme.of(context).dividerColor.withAlpha(40)),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(categoryIcon(name), color: const Color(0xFF06B6D4), size: 28),
+              Icon(categoryIcon(name),
+                  color: const Color(0xFF06B6D4), size: 28),
               const SizedBox(height: 8),
               Text(
                 name,
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                style:
+                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
               ),
             ],
           ),
@@ -410,7 +659,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   Widget _providerCard(BuildContext c, UserModel p) {
     String? distanceText;
-    if (_position != null && p.latitude != null && p.longitude != null && (p.latitude != 0 || p.longitude != 0)) {
+    if (_position != null &&
+        p.latitude != null &&
+        p.longitude != null &&
+        (p.latitude != 0 || p.longitude != 0)) {
       final dKm = LocationService.calculateDistanceKm(
         _position!.latitude,
         _position!.longitude,
@@ -439,7 +691,10 @@ class _ExploreScreenState extends State<ExploreScreen> {
         borderRadius: BorderRadius.circular(22),
         child: InkWell(
           borderRadius: BorderRadius.circular(22),
-          onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => ProviderDetailScreen(provider: p))),
+          onTap: () => Navigator.push(
+              c,
+              MaterialPageRoute(
+                  builder: (_) => ProviderDetailScreen(provider: p))),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -456,12 +711,14 @@ class _ExploreScreenState extends State<ExploreScreen> {
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => Container(
                               color: const Color(0xFF06B6D4).withAlpha(25),
-                              child: const Icon(Icons.person, size: 34, color: Color(0xFF06B6D4)),
+                              child: const Icon(Icons.person,
+                                  size: 34, color: Color(0xFF06B6D4)),
                             ),
                           )
                         : Container(
                             color: const Color(0xFF06B6D4).withAlpha(25),
-                            child: const Icon(Icons.person, size: 34, color: Color(0xFF06B6D4)),
+                            child: const Icon(Icons.person,
+                                size: 34, color: Color(0xFF06B6D4)),
                           ),
                   ),
                 ),
@@ -477,24 +734,35 @@ class _ExploreScreenState extends State<ExploreScreen> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    p.businessName?.isNotEmpty == true ? p.businessName! : (p.name.isNotEmpty ? p.name : 'Service Provider'),
-                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                                    p.businessName?.isNotEmpty == true
+                                        ? p.businessName!
+                                        : (p.name.isNotEmpty
+                                            ? p.name
+                                            : 'Service Provider'),
+                                    style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
                                 if (p.isPremiumBadge) ...[
                                   const SizedBox(width: 6),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFD97706).withAlpha(30),
+                                      color:
+                                          const Color(0xFFD97706).withAlpha(30),
                                       borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: const Color(0xFFD97706), width: 0.8),
+                                      border: Border.all(
+                                          color: const Color(0xFFD97706),
+                                          width: 0.8),
                                     ),
                                     child: const Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(Icons.stars, color: Color(0xFFD97706), size: 12),
+                                        Icon(Icons.stars,
+                                            color: Color(0xFFD97706), size: 12),
                                         SizedBox(width: 3),
                                         Text(
                                           'PREMIUM',
@@ -509,7 +777,8 @@ class _ExploreScreenState extends State<ExploreScreen> {
                                   ),
                                 ] else if (p.isVerifiedBadge) ...[
                                   const SizedBox(width: 4),
-                                  const Icon(Icons.verified, color: Colors.blue, size: 18),
+                                  const Icon(Icons.verified,
+                                      color: Colors.blue, size: 18),
                                 ],
                               ],
                             ),
@@ -519,7 +788,9 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       const SizedBox(height: 4),
                       Text(
                         p.category ?? 'Service provider',
-                        style: const TextStyle(color: Color(0xFF06B6D4), fontWeight: FontWeight.w600),
+                        style: const TextStyle(
+                            color: Color(0xFF06B6D4),
+                            fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 4),
                       Row(
@@ -534,9 +805,11 @@ class _ExploreScreenState extends State<ExploreScreen> {
                           if (distanceText != null) ...[
                             const SizedBox(width: 6),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF06B6D4).withValues(alpha: 0.12),
+                                color: const Color(0xFF06B6D4)
+                                    .withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
@@ -555,18 +828,23 @@ class _ExploreScreenState extends State<ExploreScreen> {
                       Row(
                         children: [
                           const Icon(Icons.star, size: 16, color: Colors.amber),
-                          Text(' ${p.rating.toStringAsFixed(1)} (${p.reviewCount})'),
+                          Text(
+                              ' ${p.rating.toStringAsFixed(1)} (${p.reviewCount})'),
                           const Spacer(),
                           if (p.available)
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
                                 color: Colors.green.shade50,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: const Text(
                                 'Available',
-                                style: TextStyle(color: Colors.green, fontSize: 11, fontWeight: FontWeight.w600),
+                                style: TextStyle(
+                                    color: Colors.green,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600),
                               ),
                             ),
                         ],
