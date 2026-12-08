@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../models/user_model.dart';
+import '../repositories/user_repository.dart';
 import '../services/provider_discovery_controller.dart';
 import '../services/country_detection_service.dart';
 import '../services/location_service.dart';
@@ -20,21 +22,83 @@ class _CategoryProvidersScreenState extends State<CategoryProvidersScreen>
     with WidgetsBindingObserver {
   late final ProviderDiscoveryController _discovery;
   final _scroll = ScrollController();
+  final _repo = UserRepository();
+  double? _savedLat;
+  double? _savedLon;
+  String? _savedAddress;
   String get category => widget.category;
+
+  double? get _effectiveLat {
+    final pos = CountryDetectionService().currentPosition;
+    if (pos != null &&
+        LocationService.hasValidCoordinates(pos.latitude, pos.longitude)) {
+      return pos.latitude;
+    }
+    return LocationService.hasValidCoordinates(_savedLat, _savedLon)
+        ? _savedLat
+        : null;
+  }
+
+  double? get _effectiveLon {
+    final pos = CountryDetectionService().currentPosition;
+    if (pos != null &&
+        LocationService.hasValidCoordinates(pos.latitude, pos.longitude)) {
+      return pos.longitude;
+    }
+    return LocationService.hasValidCoordinates(_savedLat, _savedLon)
+        ? _savedLon
+        : null;
+  }
+
+  DiscoveryContext get _currentContext => DiscoveryContext.current(
+        fallbackLatitude: _savedLat,
+        fallbackLongitude: _savedLon,
+      );
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     CountryDetectionService().addListener(_countryChanged);
     _discovery = ProviderDiscoveryController(
-        context: DiscoveryContext.current(), category: category);
+        context: _currentContext, category: category);
     unawaited(
         CountryDetectionService().detectCountry(requestPermission: false));
+    unawaited(_loadSavedLocation());
     _scroll.addListener(() {
       if (_scroll.hasClients && _scroll.position.extentAfter < 500) {
         _discovery.loadNext();
       }
     });
+  }
+
+  Future<void> _loadSavedLocation() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final me = await _repo.getUser(uid);
+    final hasUserCoords = me != null &&
+        LocationService.hasValidCoordinates(me.latitude, me.longitude);
+    final hasUserAddress = (me?.location ?? '').trim().isNotEmpty;
+    final savedLoc = (hasUserCoords && hasUserAddress)
+        ? null
+        : await _repo.getSavedClientLocation(uid);
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+    final candidateLat = hasUserCoords ? me.latitude : savedLoc?.latitude;
+    final candidateLon = hasUserCoords ? me.longitude : savedLoc?.longitude;
+    final validCoords =
+        LocationService.hasValidCoordinates(candidateLat, candidateLon);
+    final candidateAddr =
+        hasUserAddress ? me!.location!.trim() : savedLoc?.address;
+    setState(() {
+      _savedLat = validCoords ? candidateLat : null;
+      _savedLon = validCoords ? candidateLon : null;
+      _savedAddress =
+          (candidateAddr == null || candidateAddr.isEmpty) ? null : candidateAddr;
+    });
+    final next = _currentContext;
+    if (next != _discovery.context) {
+      unawaited(_discovery.reload(context: next));
+    }
   }
 
   @override
@@ -48,7 +112,7 @@ class _CategoryProvidersScreenState extends State<CategoryProvidersScreen>
 
   void _countryChanged() {
     if (!mounted || CountryDetectionService().isDetecting) return;
-    final next = DiscoveryContext.current();
+    final next = _currentContext;
     if (next != _discovery.context) unawaited(_discovery.reload(context: next));
   }
 
@@ -91,9 +155,15 @@ class _CategoryProvidersScreenState extends State<CategoryProvidersScreen>
                 child: Text('No approved providers found for $category.'));
           }
 
+          final effectiveLat = _effectiveLat;
+          final effectiveLon = _effectiveLon;
+
           final providers = LocationService.sortProvidersByDistance(
               rawProviders, CountryDetectionService().currentPosition,
+              clientLatitude: effectiveLat,
+              clientLongitude: effectiveLon,
               approximateAreas: [
+                if (_savedAddress != null) _savedAddress,
                 _discovery.context.city,
                 _discovery.context.region,
                 _discovery.context.neighborhood
@@ -106,6 +176,13 @@ class _CategoryProvidersScreenState extends State<CategoryProvidersScreen>
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (context, i) {
               final p = providers[i];
+              final dKm = LocationService.distanceToProviderKm(
+                p,
+                clientLatitude: effectiveLat,
+                clientLongitude: effectiveLon,
+              );
+              final String? distanceLabel =
+                  dKm != null ? LocationService.formatDistance(dKm) : null;
               return ListTile(
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18)),
@@ -132,7 +209,12 @@ class _CategoryProvidersScreenState extends State<CategoryProvidersScreen>
                   ],
                 ),
                 subtitle: Text(
-                    '${p.location ?? 'Location not specified'} • ${p.rating.toStringAsFixed(1)} ★'),
+                  [
+                    p.location ?? 'Location not specified',
+                    if (distanceLabel != null) distanceLabel,
+                    '${p.rating.toStringAsFixed(1)} ★',
+                  ].join(' • '),
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
                   context,

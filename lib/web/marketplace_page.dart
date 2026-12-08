@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/user_model.dart';
 import '../core/config/country_config.dart';
 import '../core/utils/category_icons.dart';
+import '../services/location_service.dart';
 import '../services/workflow_copy.dart';
 
 /// A responsive website presentation of the existing discovery results.
@@ -10,6 +11,7 @@ class MarketplacePage extends StatelessWidget {
   final List<String> categories;
   final String? selectedCategory;
   final String countryCode, locationLabel;
+  final double? clientLatitude, clientLongitude;
   final TextEditingController searchController;
   final TextEditingController locationController;
   final ScrollController scrollController;
@@ -25,6 +27,8 @@ class MarketplacePage extends StatelessWidget {
       required this.selectedCategory,
       required this.countryCode,
       required this.locationLabel,
+      this.clientLatitude,
+      this.clientLongitude,
       required this.searchController,
       required this.locationController,
       required this.scrollController,
@@ -166,14 +170,14 @@ class MarketplacePage extends StatelessWidget {
                                             const DropdownMenuItem(
                                                 value: '',
                                                 child:
-                                                    Text('Choose a country')),
+                                                    Text('All countries')),
                                             ...CountryConfig.supportedCountries
                                                 .map((c) => DropdownMenuItem(
                                                     value: c.code,
                                                     child: Text(c.name)))
                                           ],
                                           onChanged: (v) {
-                                            if (v != null && v.isNotEmpty) {
+                                            if (v != null) {
                                               onCountry(v);
                                             }
                                           })),
@@ -303,7 +307,9 @@ class MarketplacePage extends StatelessWidget {
                                               onRetry)
                                         else if (providers.isEmpty)
                                           _message(
-                                              'No providers match this search in the selected country. Try another service or area.',
+                                              countryCode.isEmpty
+                                                  ? 'No providers match this search. Try another service or area.'
+                                                  : 'No providers match this search in the selected country. Try another service or area.',
                                               'Clear filters', () {
                                             searchController.clear();
                                             onSearch('');
@@ -371,6 +377,16 @@ class MarketplacePage extends StatelessWidget {
 
   Widget _provider(BuildContext context, UserModel p) {
     final photo = p.images.isNotEmpty ? p.images.first : p.photoUrl;
+    final dKm = LocationService.distanceToProviderKm(
+      p,
+      clientLatitude: clientLatitude,
+      clientLongitude: clientLongitude,
+    );
+    final String? distanceText =
+        dKm != null ? LocationService.formatDistance(dKm) : null;
+    final locationDisplay = distanceText != null
+        ? '${p.location ?? 'Location not specified'} · $distanceText'
+        : (p.location ?? 'View service areas');
     return Card(
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
@@ -414,7 +430,7 @@ class MarketplacePage extends StatelessWidget {
                                 color: Color(0xFF0891B2), size: 18)
                         ]),
                         const SizedBox(height: 7),
-                        Text(p.location ?? 'View service areas',
+                        Text(locationDisplay,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.bodySmall),

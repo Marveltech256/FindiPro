@@ -1,7 +1,7 @@
 name: findipro
 description: "FindiPro - Find trusted service providers near you (plumbers, mechanics, electricians, and more)."
 publish_to: 'none'
-version: 1.0.8+26
+version: 1.0.10+28
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

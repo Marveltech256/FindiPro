@@ -31,10 +31,44 @@ const payload={job_id:work,provider_id:provider,country_code:'UG',city:'Kampala'
 await db.query("update providers set category='Plumbing',latitude=0.31,longitude=32.58 where id=$1",[provider]);
 let discovery=(await db.query("select marketplace_discovery('UG')as r")).rows[0].r;assert.equal(discovery.providers.length,1);assert.ok(!JSON.stringify(discovery).includes('firebase_uid'));
 assert.equal((await db.query("select marketplace_discovery('KE')as r")).rows[0].r.providers.length,0);
-assert.equal((await db.query("select marketplace_discovery('UG',null,20,-1.28,36.82)as r")).rows[0].r.providers.length,0);
-await db.query("update providers set service_regions=array['Wakiso District'],service_cities=array['Ntinda'] where id=$1",[provider]);
-assert.equal((await db.query("select marketplace_discovery('UG',null,20,-1.28,36.82,null,'Wakiso')as r")).rows[0].r.providers.length,1);
-assert.equal((await db.query("select marketplace_discovery('UG',null,20,-1.28,36.82,null,null,null,null,'Ntinda')as r")).rows[0].r.providers.length,1);
+// Distance no longer hides distant providers: a client in Nairobi still sees the Kampala provider.
+assert.equal((await db.query("select marketplace_discovery('UG',null,20,-1.28,36.82)as r")).rows[0].r.providers.length,1);
+assert.equal((await db.query("select marketplace_discovery('',null,20,-1.28,36.82)as r")).rows[0].r.providers.length,1);
+// Multi-region/multi-country global distance ordering, pagination without duplicates/gaps, null coords last, and eligibility.
+const pNear='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+const pMid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+const pCross='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
+const pNoCoord='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4';
+const pBlocked='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5';
+const pUnapproved='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6';
+await db.query(`insert into profiles(id,firebase_uid,role,full_name,is_approved,is_blocked) values
+  ($1,'pnear','provider','Near Kampala',true,false),
+  ($2,'pmid','provider','Jinja Provider',true,false),
+  ($3,'pcross','provider','Nairobi Provider',true,false),
+  ($4,'pnocoord','provider','Unlocated Provider',true,false),
+  ($5,'pblocked','provider','Suspended Provider',true,true),
+  ($6,'punapproved','provider','Rejected Provider',false,false)`,
+  [pNear,pMid,pCross,pNoCoord,pBlocked,pUnapproved]);
+await db.query(`insert into providers(id,user_id,country_code,service_country,category,latitude,longitude,service_radius_km,available,is_approved,is_blocked) values
+  ($1,$1,'UG','UG','Plumbing',0.3476,32.5825,5,true,true,false),
+  ($2,$2,'UG','UG','Plumbing',0.4244,33.2041,5,true,true,false),
+  ($3,$3,'KE','KE','Plumbing',-1.2864,36.8172,5,true,true,false),
+  ($4,$4,'UG','UG','Plumbing',null,null,5,true,true,false),
+  ($5,$5,'UG','UG','Plumbing',0.3476,32.5825,25,true,true,true),
+  ($6,$6,'UG','UG','Plumbing',0.3476,32.5825,25,true,false,false)`,
+  [pNear,pMid,pCross,pNoCoord,pBlocked,pUnapproved]);
+const collected=[];let cursor=null;
+do{
+  const page=(await db.query("select marketplace_discovery('UG',$1,2,0.3476,32.5825,null,null,null,'Plumbing',null,true) as r",[cursor])).rows[0].r;
+  collected.push(...page.providers.map(x=>x.id));
+  cursor=page.next_cursor;
+}while(cursor);
+assert.deepEqual(collected,[pNear,provider,pMid,pCross,pNoCoord]);
+assert.equal(new Set(collected).size,collected.length);
+assert.ok(!collected.includes(pBlocked));
+assert.ok(!collected.includes(pUnapproved));
+await db.query("delete from providers where id=any($1)",[[pNear,pMid,pCross,pNoCoord,pBlocked,pUnapproved]]);
+await db.query("delete from profiles where id=any($1)",[[pNear,pMid,pCross,pNoCoord,pBlocked,pUnapproved]]);
 const creation=id();assert.equal((await command(customer,'create',payload,creation)).job_id,work);
 assert.equal((await command(customer,'create',payload,creation)).job_id,work);
 assert.equal((await db.query('select count(*)::int n from jobs')).rows[0].n,1);

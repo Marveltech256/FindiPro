@@ -408,41 +408,118 @@ revoke all on all functions in schema marketplace_support from public,anon,authe
 create or replace function marketplace_support.area_key(value text) returns text language sql immutable set search_path=pg_catalog as $$
  select regexp_replace(regexp_replace(lower(trim(coalesce(value,''))),'(^|[[:space:]])(district|region|county|city|town|municipality|province|state)([[:space:]]|$)',' ','g'),'[^[:alnum:]]','','g')
 $$;
-create or replace function public.marketplace_discovery(p_country text,p_after uuid default null,p_limit integer default 30,
- p_lat double precision default null,p_lng double precision default null,p_city text default null,p_region text default null,p_district text default null,p_category text default null,p_neighborhood text default null)returns jsonb
+drop function if exists public.marketplace_discovery(text,uuid,integer,double precision,double precision,text,text,text,text,text);
+drop function if exists public.marketplace_discovery(text,text,integer,double precision,double precision,text,text,text,text,text,boolean);
+create or replace function public.marketplace_discovery(p_country text default '',p_after text default null,p_limit integer default 30,
+ p_lat double precision default null,p_lng double precision default null,p_city text default null,p_region text default null,p_district text default null,p_category text default null,p_neighborhood text default null,p_all_countries boolean default false)returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog as $$
-declare enabled boolean;message text;result jsonb;
+declare
+ enabled boolean;
+ message text;
+ result jsonb;
+ req_country text := nullif(upper(trim(coalesce(p_country,''))),'');
+ include_all boolean := coalesce(p_all_countries,false) or req_country is null;
+ after_raw text := nullif(trim(coalesce(p_after,'')),'');
+ has_keyset boolean := after_raw is not null and position('|' in after_raw) > 0;
+ cursor_kind text := case when has_keyset then split_part(after_raw,'|',1) else '' end;
+ cursor_dist double precision := case
+   when not has_keyset then null
+   when cursor_kind = 'inf' then 'Infinity'::double precision
+   when cursor_kind = 'r' then null
+   else cursor_kind::double precision
+ end;
+ cursor_rating numeric := case
+   when has_keyset and cursor_kind = 'r' then split_part(after_raw,'|',2)::numeric
+   else null
+ end;
+ cursor_id uuid := case
+   when after_raw is null then null
+   when has_keyset and cursor_kind = 'r' then split_part(after_raw,'|',3)::uuid
+   when has_keyset then split_part(after_raw,'|',2)::uuid
+   else after_raw::uuid
+ end;
 begin
  if p_limit<1 or p_limit>100 or p_limit is null or (p_lat is null)<>(p_lng is null) or p_lat not between -90 and 90 or p_lng not between -180 and 180 then raise exception 'Invalid discovery page';end if;
- select discovery_enabled,support_message into enabled,message from marketplace_support.countries where code=upper(p_country);
- if not found or not enabled then return jsonb_build_object('providers','[]'::jsonb,'next_cursor',null,'discovery_enabled',false,'message',coalesce(message,''));end if;
- with candidates as(
+ if req_country is not null then
+  select discovery_enabled,support_message into enabled,message from marketplace_support.countries where code=req_country;
+  if not include_all and (not found or not enabled) then
+   return jsonb_build_object('providers','[]'::jsonb,'next_cursor',null,'discovery_enabled',false,'message',coalesce(message,''));
+  end if;
+  if include_all and found and not enabled then
+   return jsonb_build_object('providers','[]'::jsonb,'next_cursor',null,'discovery_enabled',false,'message',coalesce(message,''));
+  end if;
+ end if;
+ with dedup as(
   select distinct on(p.id) p.id,p.role,coalesce(nullif(v.full_name,''),p.full_name)as full_name,coalesce(v.avatar_url,p.avatar_url)as avatar_url,
-   v.category,v.location,v.about,v.bio,v.skills,v.images,v.rating,v.review_count,v.latitude,v.longitude,v.service_radius_km,v.service_cities,v.service_regions,
-   upper(coalesce(nullif(trim(v.service_country),''),v.country_code))as country,
+   v.category,v.location,v.about,v.bio,v.skills,v.images,coalesce(v.rating,0)as rating,v.review_count,
+   case when v.latitude between -90 and 90 and v.longitude between -180 and 180 and not(v.latitude=0 and v.longitude=0) then v.latitude end as latitude,
+   case when v.latitude between -90 and 90 and v.longitude between -180 and 180 and not(v.latitude=0 and v.longitude=0) then v.longitude end as longitude,
+   v.service_radius_km,v.service_cities,v.service_regions,
+   nullif(upper(coalesce(nullif(trim(v.service_country),''),nullif(trim(v.country_code),''), '')),'')as country,
    case when latest.status='approved'and nullif(trim(latest.id_front_url),'')is not null then 'approved' else coalesce(latest.status,'unverified')end as verification_status
   from public.profiles p join public.providers v on(v.user_id=p.id or v.id=p.id)
   left join lateral(select r.status,r.id_front_url from public.verification_requests r where r.provider_id=p.id order by r.created_at desc,r.id desc limit 1)latest on true
   where p.role in('provider','technician')and not coalesce(p.is_blocked,false)and not coalesce(v.is_blocked,false)and coalesce(v.available,true)
    and coalesce(p.is_approved,true)and coalesce(v.is_approved,true)
-   and upper(coalesce(nullif(trim(v.service_country),''),v.country_code))=upper(p_country)and(p_after is null or p.id>p_after)
    and(p_category is null or regexp_replace(lower(coalesce(v.category,'')),'[^a-z0-9]','','g')like '%'||regexp_replace(lower(p_category),'[^a-z0-9]','','g')||'%')
-   and(p_lat is null or
-    (v.latitude between -90 and 90 and v.longitude between -180 and 180 and
-     6371*2*asin(sqrt(least(1.0,greatest(0.0,power(sin(radians(v.latitude-p_lat)/2),2)+cos(radians(p_lat))*cos(radians(v.latitude))*power(sin(radians(v.longitude-p_lng)/2),2)))))<=least(500,greatest(1,coalesce(v.service_radius_km,25))))
-    or exists(select 1 from unnest(coalesce(v.service_cities,'{}'))area where marketplace_support.area_key(area)<>'' and marketplace_support.area_key(area)in(marketplace_support.area_key(p_city),marketplace_support.area_key(p_neighborhood)))
-    or exists(select 1 from unnest(coalesce(v.service_regions,'{}'))area where marketplace_support.area_key(area)<>'' and marketplace_support.area_key(area)in(marketplace_support.area_key(p_region),marketplace_support.area_key(p_district)))
-   )order by p.id,v.id
- ),page as(select * from candidates order by id limit p_limit+1),visible as(select * from page order by id limit p_limit)
+  order by p.id,v.id
+ ),
+ eligible as(
+  select *,
+   case
+    when p_lat is not null and latitude is not null and longitude is not null then
+     6371*2*asin(sqrt(least(1.0,greatest(0.0,power(sin(radians(latitude-p_lat)/2),2)+cos(radians(p_lat))*cos(radians(latitude))*power(sin(radians(longitude-p_lng)/2),2)))))
+    else null
+   end as dist_km
+  from dedup
+  where (
+   (not include_all and country=req_country)
+   or (include_all and (country is null or exists(select 1 from marketplace_support.countries c where c.code=country and c.discovery_enabled)))
+  )
+ ),
+ ordered as(
+  select *,
+   coalesce(dist_km,'Infinity'::double precision)as sort_dist,
+   case
+    when p_lat is not null then (case when dist_km is null then 'inf' else dist_km::text end)||'|'||id::text
+    else 'r|'||rating::text||'|'||id::text
+   end as cursor_token
+  from eligible
+ ),
+ page as(
+  select * from ordered
+  where (
+   after_raw is null
+   or (not has_keyset and id>cursor_id)
+   or (p_lat is not null and has_keyset and cursor_dist is not null and (sort_dist>cursor_dist or (sort_dist=cursor_dist and id>cursor_id)))
+   or (p_lat is null and has_keyset and cursor_rating is not null and (rating<cursor_rating or (rating=cursor_rating and id>cursor_id)))
+  )
+  order by
+   case when p_lat is not null then sort_dist else 0::double precision end asc,
+   case when p_lat is null then rating else 0::numeric end desc,
+   id asc
+  limit p_limit+1
+ ),
+ visible as(
+  select * from page
+  order by
+   case when p_lat is not null then sort_dist else 0::double precision end asc,
+   case when p_lat is null then rating else 0::numeric end desc,
+   id asc
+  limit p_limit
+ )
  select jsonb_build_object('providers',coalesce((select jsonb_agg(jsonb_build_object(
   'id',id,'uid',id,'role',role,'full_name',full_name,'avatar_url',avatar_url,'category',category,'location',location,'about',about,'bio',bio,'skills',skills,'images',images,
-  'rating',rating,'review_count',review_count,'latitude',case when latitude between -90 and 90 and longitude between -180 and 180 then latitude end,'longitude',case when latitude between -90 and 90 and longitude between -180 and 180 then longitude end,'service_radius_km',least(500,greatest(1,coalesce(service_radius_km,25))),'service_cities',service_cities,'service_regions',service_regions,
-  'country_code',country,'service_country',country,'available',true,'verification_status',verification_status)order by id)from visible),'[]'),
-  'next_cursor',case when(select count(*)from page)>p_limit then(select id::text from visible order by id desc limit 1)else null end,'discovery_enabled',true)into result;
+  'rating',rating,'review_count',review_count,'latitude',latitude,'longitude',longitude,'service_radius_km',case when service_radius_km is null then null else least(500,greatest(1,service_radius_km)) end,'service_cities',service_cities,'service_regions',service_regions,
+  'country_code',country,'service_country',country,'available',true,'verification_status',verification_status)
+  order by case when p_lat is not null then sort_dist else 0::double precision end asc,
+   case when p_lat is null then rating else 0::numeric end desc,
+   id asc)from visible),'[]'),
+  'next_cursor',case when(select count(*)from page)>p_limit then(select cursor_token from visible order by case when p_lat is not null then sort_dist else 0::double precision end desc, case when p_lat is null then rating else 0::numeric end asc, id desc limit 1)else null end,'discovery_enabled',true)into result;
  return result;
 end $$;
-revoke all on function public.marketplace_discovery(text,uuid,integer,double precision,double precision,text,text,text,text,text)from public;
-grant execute on function public.marketplace_discovery(text,uuid,integer,double precision,double precision,text,text,text,text,text)to anon,authenticated,service_role;
+revoke all on function public.marketplace_discovery(text,text,integer,double precision,double precision,text,text,text,text,text,boolean)from public;
+grant execute on function public.marketplace_discovery(text,text,integer,double precision,double precision,text,text,text,text,text,boolean)to anon,authenticated,service_role;
 
 -- New bucket only. Stop on an incompatible pre-existing bucket rather than
 -- silently changing its privacy or upload limits.

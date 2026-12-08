@@ -120,20 +120,64 @@ class LocationService {
     return degrees * (math.pi / 180.0);
   }
 
-  /// Sorts providers adhering to Phase 34 ranking priority:
-  /// 1. Premium providers (Priority Ranking)
-  /// 2. Verified providers (Trust Presentation)
-  /// 3. Basic providers
-  /// Within each tier:
-  /// - Distance (when GPS position is available)
-  /// - Availability
-  /// - Rating
+  /// Returns true when [latitude] and [longitude] represent a valid, non-zero
+  /// geographic point (treating Null Island 0,0 as unset).
+  static bool hasValidCoordinates(double? latitude, double? longitude) {
+    return latitude != null &&
+        longitude != null &&
+        latitude.isFinite &&
+        longitude.isFinite &&
+        latitude.abs() <= 90 &&
+        longitude.abs() <= 180 &&
+        !(latitude == 0 && longitude == 0);
+  }
+
+  /// Returns distance in km from ([clientLatitude], [clientLongitude]) to
+  /// [provider], or null if either side lacks valid coordinates.
+  static double? distanceToProviderKm(
+    UserModel provider, {
+    double? clientLatitude,
+    double? clientLongitude,
+  }) {
+    if (!hasValidCoordinates(clientLatitude, clientLongitude) ||
+        !hasValidCoordinates(provider.latitude, provider.longitude)) {
+      return null;
+    }
+    return calculateDistanceKm(
+      clientLatitude!,
+      clientLongitude!,
+      provider.latitude!,
+      provider.longitude!,
+    );
+  }
+
+  /// Sorts providers globally by ascending distance when usable client
+  /// coordinates are available (either via [userPosition] or fallback
+  /// [clientLatitude]/[clientLongitude]). Providers without valid coordinates
+  /// remain visible and are placed after providers with calculable distances.
+  /// When no usable client coordinates exist, falls back to approximate area
+  /// hints, plan tier (Premium > Verified > Basic), availability, and rating.
   static List<UserModel> sortProvidersByDistance(
     List<UserModel> providers,
     Position? userPosition, {
+    double? clientLatitude,
+    double? clientLongitude,
     List<String> approximateAreas = const [],
   }) {
-    final list = List<UserModel>.from(providers);
+    final double? refLat = userPosition != null &&
+            hasValidCoordinates(userPosition.latitude, userPosition.longitude)
+        ? userPosition.latitude
+        : (hasValidCoordinates(clientLatitude, clientLongitude)
+            ? clientLatitude
+            : null);
+    final double? refLon = userPosition != null &&
+            hasValidCoordinates(userPosition.latitude, userPosition.longitude)
+        ? userPosition.longitude
+        : (hasValidCoordinates(clientLatitude, clientLongitude)
+            ? clientLongitude
+            : null);
+    final bool hasClientCoords = refLat != null && refLon != null;
+
     String normal(String s) => s
         .toLowerCase()
         .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
@@ -141,6 +185,7 @@ class LocationService {
     final hints =
         approximateAreas.map(normal).where((s) => s.isNotEmpty).toSet();
     int areaScore(UserModel p) {
+      if (hints.isEmpty) return 0;
       final named =
           [...p.serviceAreas, ...p.serviceRegions].map(normal).toSet();
       final address = ' ${normal(p.location ?? '')} ';
@@ -155,65 +200,60 @@ class LocationService {
       return 0;
     }
 
-    list.sort((a, b) {
-      // Weak/IP locality is a ranking hint only, never a fabricated GPS fix or
-      // hard service-radius claim. All entries already passed country filtering.
-      if (userPosition == null && hints.isNotEmpty) {
-        final comparison = areaScore(b).compareTo(areaScore(a));
-        if (comparison != 0) return comparison;
-      }
-      final tierA = getTierScore(a);
-      final tierB = getTierScore(b);
+    final decorated = [
+      for (var i = 0; i < providers.length; i++)
+        (
+          provider: providers[i],
+          distanceKm: hasClientCoords
+              ? distanceToProviderKm(
+                  providers[i],
+                  clientLatitude: refLat,
+                  clientLongitude: refLon,
+                )
+              : null,
+          areaScore: areaScore(providers[i]),
+          tier: getTierScore(providers[i]),
+          index: i,
+        ),
+    ];
 
-      // Higher tier outranks lower tier
-      if (tierA != tierB) {
-        return tierB.compareTo(tierA);
-      }
-
-      // Within same plan tier:
-      if (userPosition != null) {
-        bool coordinates(UserModel p) =>
-            p.latitude != null &&
-            p.longitude != null &&
-            p.latitude!.isFinite &&
-            p.longitude!.isFinite &&
-            p.latitude!.abs() <= 90 &&
-            p.longitude!.abs() <= 180;
-        final aHasCoord = coordinates(a);
-        final bHasCoord = coordinates(b);
-
-        if (aHasCoord && bHasCoord) {
-          final da = calculateDistanceKm(
-            userPosition.latitude,
-            userPosition.longitude,
-            a.latitude!,
-            a.longitude!,
-          );
-          final db = calculateDistanceKm(
-            userPosition.latitude,
-            userPosition.longitude,
-            b.latitude!,
-            b.longitude!,
-          );
-          return da.compareTo(db);
-        } else if (aHasCoord) {
+    decorated.sort((a, b) {
+      if (hasClientCoords) {
+        final aHasDist = a.distanceKm != null;
+        final bHasDist = b.distanceKm != null;
+        if (aHasDist && bHasDist) {
+          final cmp = a.distanceKm!.compareTo(b.distanceKm!);
+          if (cmp != 0) return cmp;
+        } else if (aHasDist) {
           return -1;
-        } else if (bHasCoord) {
+        } else if (bHasDist) {
           return 1;
+        } else if (hints.isNotEmpty) {
+          final areaCmp = b.areaScore.compareTo(a.areaScore);
+          if (areaCmp != 0) return areaCmp;
         }
+      } else if (hints.isNotEmpty) {
+        final areaCmp = b.areaScore.compareTo(a.areaScore);
+        if (areaCmp != 0) return areaCmp;
       }
 
-      // Fallback within tier: availability then rating
-      final aAvail = a.available ? 1 : 0;
-      final bAvail = b.available ? 1 : 0;
+      if (a.tier != b.tier) {
+        return b.tier.compareTo(a.tier);
+      }
+
+      final aAvail = a.provider.available ? 1 : 0;
+      final bAvail = b.provider.available ? 1 : 0;
       if (aAvail != bAvail) {
         return bAvail.compareTo(aAvail);
       }
 
-      return b.rating.compareTo(a.rating);
+      final ratingCmp = b.provider.rating.compareTo(a.provider.rating);
+      if (ratingCmp != 0) return ratingCmp;
+
+      return a.index.compareTo(b.index);
     });
 
-    return list;
+    return decorated.map((e) => e.provider).toList();
   }
 
   Future<void> openLocationSettings() => Geolocator.openLocationSettings();

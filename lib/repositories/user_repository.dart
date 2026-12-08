@@ -350,6 +350,7 @@ class UserRepository {
       double? longitude,
       String? category,
       bool marketplace = false,
+      bool restrictToCountry = false,
       String? city,
       String? region,
       String? district,
@@ -360,7 +361,7 @@ class UserRepository {
     if (marketplace) {
       final result = Map<String, dynamic>.from(
           await _supabase.rpc('marketplace_discovery', params: {
-        'p_country': countryCode.toUpperCase(),
+        'p_country': countryCode.trim().toUpperCase(),
         'p_after': afterId,
         'p_limit': limit,
         'p_lat': latitude,
@@ -369,7 +370,8 @@ class UserRepository {
         'p_region': region,
         'p_district': district,
         'p_neighborhood': neighborhood,
-        'p_category': category
+        'p_category': category,
+        'p_all_countries': !restrictToCountry,
       }));
       if (result['discovery_enabled'] != true) {
         throw StateError(
@@ -382,17 +384,51 @@ class UserRepository {
           result['next_cursor']);
     }
     final result = await _supabase.rpc('discover_providers', params: {
-      'p_country': countryCode.toUpperCase(),
+      'p_country': countryCode.trim().toUpperCase(),
       'p_after_id': afterId ?? '',
       'p_limit': limit,
       'p_latitude': latitude,
       'p_longitude': longitude,
       'p_category': category,
+      'p_all_countries': !restrictToCountry,
     });
     final rows =
         (result as List).map((r) => Map<String, dynamic>.from(r)).toList();
-    return ProviderPage(rows.map(UserModel.fromMap).toList(),
-        rows.length == limit ? rows.last['id']?.toString() : null);
+    return ProviderPage(
+        rows.map(UserModel.fromMap).toList(),
+        rows.length == limit
+            ? (rows.last['discovery_cursor'] ?? rows.last['id'])?.toString()
+            : null);
+  }
+
+  /// Reads the saved client location from `public.locations` if available.
+  Future<({String? address, double? latitude, double? longitude})?>
+      getSavedClientLocation(String uid) async {
+    if (uid.trim().isEmpty) return null;
+    final userUuid =
+        UuidUtils.isValidUuid(uid) ? uid : UuidUtils.firebaseUidToUuid(uid);
+    try {
+      final res = await _supabase
+          .from('locations')
+          .select('address, latitude, longitude')
+          .eq('user_id', userUuid)
+          .maybeSingle();
+      if (res == null) return null;
+      final address = res['address']?.toString().trim();
+      final lat = (res['latitude'] as num?)?.toDouble();
+      final lng = (res['longitude'] as num?)?.toDouble();
+      if ((address == null || address.isEmpty) &&
+          (lat == null || lng == null)) {
+        return null;
+      }
+      return (
+        address: (address == null || address.isEmpty) ? null : address,
+        latitude: lat,
+        longitude: lng,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static bool _allowsDiscovery(Map<String, dynamic> row) =>
@@ -568,6 +604,8 @@ class UserRepository {
     required String phone,
     String? location,
     String? avatarUrl,
+    double? latitude,
+    double? longitude,
   }) async {
     final userUuid = UuidUtils.firebaseUidToUuid(uid);
     debugPrint('[UserRepository.updateProfile]');
@@ -623,6 +661,8 @@ class UserRepository {
         await _supabase.from('locations').upsert({
           'user_id': userUuid,
           'address': location,
+          if (latitude != null) 'latitude': latitude,
+          if (longitude != null) 'longitude': longitude,
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
       } catch (_) {}

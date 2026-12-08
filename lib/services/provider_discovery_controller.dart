@@ -20,6 +20,7 @@ class DiscoveryContext {
   final String? district;
   final String? neighborhood;
   final bool trustedArea;
+  final bool restrictToCountry;
   const DiscoveryContext(this.countryCode,
       {this.latitude,
       this.longitude,
@@ -27,14 +28,18 @@ class DiscoveryContext {
       this.region,
       this.district,
       this.neighborhood,
-      this.trustedArea = false});
-  factory DiscoveryContext.current() {
+      this.trustedArea = false,
+      this.restrictToCountry = false});
+  factory DiscoveryContext.current({
+    double? fallbackLatitude,
+    double? fallbackLongitude,
+  }) {
     final service = CountryDetectionService();
     final signal = service.latestSignal;
     final position = service.currentPosition;
     return DiscoveryContext(service.detectedCountryCode,
-        latitude: position?.latitude,
-        longitude: position?.longitude,
+        latitude: position?.latitude ?? fallbackLatitude,
+        longitude: position?.longitude ?? fallbackLongitude,
         city: signal?.city,
         region: signal?.region,
         district: signal?.district,
@@ -51,10 +56,11 @@ class DiscoveryContext {
       region == other.region &&
       district == other.district &&
       neighborhood == other.neighborhood &&
-      trustedArea == other.trustedArea;
+      trustedArea == other.trustedArea &&
+      restrictToCountry == other.restrictToCountry;
   @override
   int get hashCode => Object.hash(countryCode, latitude, longitude, city,
-      region, neighborhood, trustedArea, district);
+      region, neighborhood, trustedArea, district, restrictToCountry);
 }
 
 /// Owns one subscription/page sequence. Widget rebuilds never restart queries.
@@ -158,8 +164,13 @@ class ProviderDiscoveryController {
         }
         String normal(String value) =>
             value.toLowerCase().replaceAll(RegExp(r'[\s_&/\\-]'), '');
+        final catNorm = normal(provider.category ?? '');
+        final targetNorm = category == null ? '' : normal(category!);
         final matches = category == null ||
-            normal(provider.category ?? '').contains(normal(category!));
+            catNorm.contains(targetNorm) ||
+            (catNorm.isNotEmpty &&
+                targetNorm.isNotEmpty &&
+                targetNorm.contains(catNorm));
         return matches &&
             DiscoveryPolicy.includes(provider,
                 countryCode: context.countryCode,
@@ -169,7 +180,8 @@ class ProviderDiscoveryController {
                 region: context.region,
                 district: context.district,
                 neighborhood: context.neighborhood,
-                trustedArea: context.trustedArea);
+                trustedArea: context.trustedArea,
+                restrictToCountry: context.restrictToCountry);
       }).toList();
   Future<void> loadNext() async {
     if ((!secureBackend && !MarketplaceCapabilities.workflows) ||
@@ -180,6 +192,29 @@ class ProviderDiscoveryController {
     }
     await _load(_generation);
   }
+
+  /// Loads remaining pages when client-side search/filter needs full coverage.
+  Future<void> ensureAllLoaded({int maxPages = 20}) async {
+    if ((!secureBackend && !MarketplaceCapabilities.workflows) || _disposed) {
+      return;
+    }
+    final generation = _generation;
+    var loadedPages = 0;
+    while (!_disposed &&
+        generation == _generation &&
+        _cursor != null &&
+        loadedPages < maxPages) {
+      if (_loading) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        continue;
+      }
+      await _load(generation);
+      loadedPages++;
+    }
+  }
+
+  String get _cacheScope =>
+      'discovery:${context.restrictToCountry ? context.countryCode : 'ALL'}:${category ?? ''}';
 
   Future<void> _load(int generation) async {
     _loading = true;
@@ -192,6 +227,7 @@ class ProviderDiscoveryController {
           limit: pageSize,
           category: category,
           marketplace: MarketplaceCapabilities.workflows,
+          restrictToCountry: context.restrictToCountry,
           city: context.city,
           region: context.region,
           district: context.district,
@@ -213,15 +249,13 @@ class ProviderDiscoveryController {
                   ['email', 'phone', 'firebase_uid', 'is_admin'].contains(k)))
             .toList();
         try {
-          await AccountSnapshotStore().save(_cacheActor,
-              'discovery:${context.countryCode}:${category ?? ''}', publicRows);
+          await AccountSnapshotStore().save(_cacheActor, _cacheScope, publicRows);
         } catch (_) {/* Cache failure does not undo a successful read. */}
       }
     } catch (error, stack) {
       if (!_disposed && generation == _generation) {
         final saved = MarketplaceCapabilities.workflows && error is! StateError
-            ? await AccountSnapshotStore().load(_cacheActor,
-                'discovery:${context.countryCode}:${category ?? ''}')
+            ? await AccountSnapshotStore().load(_cacheActor, _cacheScope)
             : null;
         if (!_disposed && generation == _generation) {
           if (saved is List) {

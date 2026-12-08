@@ -406,6 +406,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           phone: _phone.text.trim(),
           location: _location.text.trim(),
           avatarUrl: photoUrl,
+          latitude: _latitude,
+          longitude: _longitude,
         );
       }
 

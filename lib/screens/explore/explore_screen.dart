@@ -30,6 +30,9 @@ class ExploreScreen extends StatefulWidget {
 class _ExploreScreenState extends State<ExploreScreen>
     with WidgetsBindingObserver {
   Position? _position;
+  double? _savedLat;
+  double? _savedLon;
+  String? _savedAddress;
   bool _locationLoading = false;
   final TextEditingController _search = TextEditingController();
   final _repo = UserRepository();
@@ -87,9 +90,32 @@ class _ExploreScreenState extends State<ExploreScreen>
 
   String? _webCountry;
   String? _webCategory;
-  DiscoveryContext get _currentDiscoveryContext => kIsWeb && _webCountry != null
-      ? DiscoveryContext(_webCountry!)
-      : DiscoveryContext.current();
+  double? get _effectiveLat => _position != null &&
+          LocationService.hasValidCoordinates(
+              _position!.latitude, _position!.longitude)
+      ? _position!.latitude
+      : (LocationService.hasValidCoordinates(_savedLat, _savedLon)
+          ? _savedLat
+          : null);
+  double? get _effectiveLon => _position != null &&
+          LocationService.hasValidCoordinates(
+              _position!.latitude, _position!.longitude)
+      ? _position!.longitude
+      : (LocationService.hasValidCoordinates(_savedLat, _savedLon)
+          ? _savedLon
+          : null);
+  DiscoveryContext get _currentDiscoveryContext =>
+      kIsWeb && _webCountry != null && _webCountry!.isNotEmpty
+          ? DiscoveryContext(
+              _webCountry!,
+              latitude: _effectiveLat,
+              longitude: _effectiveLon,
+              restrictToCountry: true,
+            )
+          : DiscoveryContext.current(
+              fallbackLatitude: _savedLat,
+              fallbackLongitude: _savedLon,
+            );
   String _searchQuery = '';
   String _locationQuery = '';
 
@@ -128,12 +154,43 @@ class _ExploreScreenState extends State<ExploreScreen>
   Future<void> _loadMe() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) {
-      if (mounted) setState(() => _me = null);
+      if (mounted) {
+        setState(() {
+          _me = null;
+          _savedLat = null;
+          _savedLon = null;
+          _savedAddress = null;
+        });
+        if (_currentDiscoveryContext != _discovery.context) {
+          unawaited(_discovery.reload(context: _currentDiscoveryContext));
+        }
+      }
       return;
     }
     final me = await _repo.getUser(uid);
+    final hasUserCoords = me != null &&
+        LocationService.hasValidCoordinates(me.latitude, me.longitude);
+    final hasUserAddress = (me?.location ?? '').trim().isNotEmpty;
+    final savedLoc = (hasUserCoords && hasUserAddress)
+        ? null
+        : await _repo.getSavedClientLocation(uid);
     if (mounted && FirebaseAuth.instance.currentUser?.uid == uid) {
-      setState(() => _me = me);
+      final candidateLat = hasUserCoords ? me.latitude : savedLoc?.latitude;
+      final candidateLon = hasUserCoords ? me.longitude : savedLoc?.longitude;
+      final validCoords =
+          LocationService.hasValidCoordinates(candidateLat, candidateLon);
+      final candidateAddr =
+          hasUserAddress ? me!.location!.trim() : savedLoc?.address;
+      setState(() {
+        _me = me;
+        _savedLat = validCoords ? candidateLat : null;
+        _savedLon = validCoords ? candidateLon : null;
+        _savedAddress =
+            (candidateAddr == null || candidateAddr.isEmpty) ? null : candidateAddr;
+      });
+      if (_currentDiscoveryContext != _discovery.context) {
+        unawaited(_discovery.reload(context: _currentDiscoveryContext));
+      }
     }
   }
 
@@ -178,14 +235,24 @@ class _ExploreScreenState extends State<ExploreScreen>
 
   String get _locationLabel {
     final signal = _countryService.latestSignal;
-    if (_position != null) return 'Showing providers near your location';
+    if (_position != null) {
+      return 'Showing all providers · nearest to your location first';
+    }
+    if (LocationService.hasValidCoordinates(_savedLat, _savedLon)) {
+      return _savedAddress != null
+          ? 'Using saved location: $_savedAddress · nearest first'
+          : 'Using your saved location · nearest first';
+    }
+    if (_savedAddress != null && _savedAddress!.isNotEmpty) {
+      return 'Saved area: $_savedAddress · showing all providers';
+    }
     if (signal == null || signal.countryCode.isEmpty) {
-      return 'Could not determine your country. Retry location.';
+      return 'Showing all providers (tap to use your location)';
     }
     if (signal.source == DetectionSource.ipGeo) {
-      return 'Approximate area: ${signal.city ?? signal.countryName ?? signal.countryCode}';
+      return 'Approximate area: ${signal.city ?? signal.countryName ?? signal.countryCode} · showing all providers';
     }
-    return 'Showing providers in ${signal.countryName ?? signal.countryCode} (location unconfirmed)';
+    return 'Showing all providers · ${signal.countryName ?? signal.countryCode}';
   }
 
   @override
@@ -214,13 +281,24 @@ class _ExploreScreenState extends State<ExploreScreen>
 
             final rawProviders = snapshot.data ?? [];
             final signal = _countryService.latestSignal;
+            final areas = <String>[
+              if (_savedAddress != null && _savedAddress!.isNotEmpty)
+                ..._savedAddress!
+                    .split(',')
+                    .map((s) => s.trim())
+                    .where((s) => s.isNotEmpty),
+              if (signal?.neighborhood != null) signal!.neighborhood!,
+              if (signal?.city != null) signal!.city!,
+              if (signal?.district != null) signal!.district!,
+              if (signal?.region != null) signal!.region!,
+            ];
             final sortedProviders = LocationService.sortProvidersByDistance(
-                rawProviders, _position,
-                approximateAreas: [
-                  signal?.neighborhood,
-                  signal?.city,
-                  signal?.region
-                ].whereType<String>().toList());
+              rawProviders,
+              _position,
+              clientLatitude: _effectiveLat,
+              clientLongitude: _effectiveLon,
+              approximateAreas: areas,
+            );
 
             return RefreshIndicator(
               onRefresh: () async {
@@ -357,6 +435,9 @@ class _ExploreScreenState extends State<ExploreScreen>
                     onChanged: (value) {
                       setState(() => _searchQuery = value);
                       _rememberSearch(value);
+                      if (value.trim().isNotEmpty && _discovery.hasMore) {
+                        unawaited(_discovery.ensureAllLoaded());
+                      }
                     },
                   ),
                   const SizedBox(height: 8),
@@ -399,6 +480,9 @@ class _ExploreScreenState extends State<ExploreScreen>
                                   _search.text = s;
                                   setState(() => _searchQuery = s);
                                   _rememberSearch(s);
+                                  if (_discovery.hasMore) {
+                                    unawaited(_discovery.ensureAllLoaded());
+                                  }
                                 },
                               ),
                             )),
@@ -428,6 +512,9 @@ class _ExploreScreenState extends State<ExploreScreen>
                     ),
                     onChanged: (value) {
                       setState(() => _locationQuery = value);
+                      if (value.trim().isNotEmpty && _discovery.hasMore) {
+                        unawaited(_discovery.ensureAllLoaded());
+                      }
                     },
                   ),
                   const SizedBox(height: 24),
@@ -550,9 +637,15 @@ class _ExploreScreenState extends State<ExploreScreen>
       builder: (context, snapshot) {
         final signal = _countryService.latestSignal;
         final providers = LocationService.sortProvidersByDistance(
-            snapshot.data ?? [], _webCountry == null ? _position : null,
+            snapshot.data ?? [], _position,
+            clientLatitude: _effectiveLat,
+            clientLongitude: _effectiveLon,
             approximateAreas: _webCountry == null
-                ? [signal?.city, signal?.region].whereType<String>().toList()
+                ? [
+                    if (_savedAddress != null) _savedAddress!,
+                    if (signal?.city != null) signal!.city!,
+                    if (signal?.region != null) signal!.region!,
+                  ]
                 : []);
         final visible = providers.where((p) {
           final hay = [
@@ -581,10 +674,12 @@ class _ExploreScreenState extends State<ExploreScreen>
           providers: visible,
           categories: _categories,
           selectedCategory: _webCategory,
-          countryCode: _webCountry ?? signal?.countryCode ?? '',
+          countryCode: _webCountry ?? '',
           locationLabel: _webCountry == null
               ? _locationLabel
               : 'Browsing the selected country',
+          clientLatitude: _effectiveLat,
+          clientLongitude: _effectiveLon,
           searchController: _search,
           locationController: _webLocation,
           scrollController: _scroll,
@@ -596,11 +691,25 @@ class _ExploreScreenState extends State<ExploreScreen>
           onSearch: (v) {
             setState(() => _searchQuery = v);
             _rememberSearch(v);
+            if (v.trim().isNotEmpty && _discovery.hasMore) {
+              unawaited(_discovery.ensureAllLoaded());
+            }
           },
-          onLocationSearch: (v) => setState(() => _locationQuery = v),
-          onCategory: (v) => setState(() => _webCategory = v),
+          onLocationSearch: (v) {
+            setState(() => _locationQuery = v);
+            if (v.trim().isNotEmpty && _discovery.hasMore) {
+              unawaited(_discovery.ensureAllLoaded());
+            }
+          },
+          onCategory: (v) {
+            setState(() => _webCategory = v);
+            if (v != null && _discovery.hasMore) {
+              unawaited(_discovery.ensureAllLoaded());
+            }
+          },
           onCountry: (v) {
-            setState(() => _webCountry = v);
+            final clean = v.trim().toUpperCase();
+            setState(() => _webCountry = clean.isEmpty ? null : clean);
             unawaited(_discovery.reload(context: _currentDiscoveryContext));
           },
           onLocate: () {
@@ -658,19 +767,13 @@ class _ExploreScreenState extends State<ExploreScreen>
       );
 
   Widget _providerCard(BuildContext c, UserModel p) {
-    String? distanceText;
-    if (_position != null &&
-        p.latitude != null &&
-        p.longitude != null &&
-        (p.latitude != 0 || p.longitude != 0)) {
-      final dKm = LocationService.calculateDistanceKm(
-        _position!.latitude,
-        _position!.longitude,
-        p.latitude!,
-        p.longitude!,
-      );
-      distanceText = LocationService.formatDistance(dKm);
-    }
+    final dKm = LocationService.distanceToProviderKm(
+      p,
+      clientLatitude: _effectiveLat,
+      clientLongitude: _effectiveLon,
+    );
+    final String? distanceText =
+        dKm != null ? LocationService.formatDistance(dKm) : null;
 
     final hasPhoto = p.photoUrl != null && p.photoUrl!.isNotEmpty;
 
