@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../models/user_model.dart';
 import '../repositories/user_repository.dart';
+import '../services/analytics_service.dart';
 import '../services/provider_discovery_controller.dart';
 import '../services/country_detection_service.dart';
 import '../services/location_service.dart';
@@ -58,6 +59,7 @@ class _CategoryProvidersScreenState extends State<CategoryProvidersScreen>
   @override
   void initState() {
     super.initState();
+    AnalyticsService().logScreenView('category_providers');
     WidgetsBinding.instance.addObserver(this);
     CountryDetectionService().addListener(_countryChanged);
     _discovery = ProviderDiscoveryController(

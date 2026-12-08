@@ -12,6 +12,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../models/user_model.dart';
 import '../../repositories/booking_repository.dart';
+import '../../services/analytics_service.dart';
+import '../../services/app_review_service.dart';
 import 'package:uuid/uuid.dart';
 
 class RequestHireScreen extends StatefulWidget {
@@ -60,6 +62,7 @@ class _RequestHireScreenState extends State<RequestHireScreen>
   @override
   void initState() {
     super.initState();
+    AnalyticsService().logScreenView('request_hire');
     final u = FirebaseAuth.instance.currentUser;
     _name.text = u?.displayName ?? '';
     _phone.text = u?.phoneNumber ?? '';
@@ -316,6 +319,13 @@ class _RequestHireScreenState extends State<RequestHireScreen>
       _frozenSubmission = payload;
       await _saveDraft();
       await _bookingRepo.createHireRequest(payload);
+      AnalyticsService().logHireRequest(
+        providerId: widget.provider.uid,
+        serviceName: _service.text.trim(),
+      );
+      AppReviewService().maybeRequestReview(
+        trigger: 'hire_request_submitted',
+      );
       await _drafts.clear(user.uid, _draftScope);
       for (final path in _photos) {
         try {

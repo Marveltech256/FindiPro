@@ -7,6 +7,9 @@ import '../core/widgets/findipro_logo.dart';
 import '../core/widgets/language_selector_sheet.dart';
 import '../services/language_service.dart';
 import '../models/user_model.dart';
+import '../services/analytics_service.dart';
+import '../services/app_review_service.dart';
+import '../services/app_share_service.dart';
 import '../services/auth_service.dart';
 import '../services/provider_entitlement_service.dart';
 import '../services/theme_service.dart';
@@ -42,6 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService().logScreenView('settings');
     _loadNotificationPreferences();
   }
 
@@ -144,7 +148,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             fontSize: 20, fontWeight: FontWeight.bold),
                       ),
                       Text(
-                        'Version 1.0.0 (Build 35)',
+                        'Version 1.0.11 (Build 29)',
                         style: TextStyle(
                           fontSize: 13,
                           color: theme.colorScheme.onSurface.withAlpha(153),
@@ -1037,20 +1041,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         title: const Text('Share FindiPro with Friends',
                             style: TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: const Text(
-                            'Invite clients and providers to join FindiPro',
+                            'Invite clients and providers via WhatsApp or SMS',
                             style: TextStyle(fontSize: 12)),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: () {
-                          Clipboard.setData(const ClipboardData(
-                            text:
-                                'Hey! Check out FindiPro to find and hire verified service professionals in Uganda: https://play.google.com/store/apps/details?id=com.findipro.app',
-                          ));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text(
-                                    'FindiPro invitation link copied to clipboard!')),
-                          );
-                        },
+                        onTap: () => AppShareService().shareApp(),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const CircleAvatar(
+                          radius: 18,
+                          backgroundColor: Color(0xFFF59E0B),
+                          child: Icon(Icons.star_outline,
+                              color: Colors.white, size: 20),
+                        ),
+                        title: const Text('Rate FindiPro on Google Play',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: const Text(
+                            'Leave an honest review to help others discover us',
+                            style: TextStyle(fontSize: 12)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => AppReviewService().openStoreListing(),
                       ),
                       const Divider(height: 1),
                       ListTile(

@@ -6,6 +6,7 @@ import '../../core/config/country_config.dart';
 import 'package:uuid/uuid.dart';
 import '../../repositories/quotation_repository.dart';
 import '../../repositories/user_repository.dart';
+import '../../services/analytics_service.dart';
 
 class RequestQuotationScreen extends StatefulWidget {
   final UserModel provider;
@@ -40,6 +41,7 @@ class _RequestQuotationScreenState extends State<RequestQuotationScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService().logScreenView('request_quotation');
     _loadClientProfile();
   }
 
@@ -133,6 +135,11 @@ class _RequestQuotationScreenState extends State<RequestQuotationScreen> {
         title: _titleController.text.trim(),
         description: _descriptionController.text.trim(),
         preferredDate: _preferredDate,
+      );
+
+      AnalyticsService().logQuotationRequested(
+        providerId: widget.provider.uid,
+        category: widget.provider.category,
       );
 
       if (!mounted) return;

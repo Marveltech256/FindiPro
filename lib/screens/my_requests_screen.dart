@@ -5,6 +5,7 @@ import '../models/user_model.dart';
 import '../repositories/booking_repository.dart';
 import '../repositories/review_repository.dart';
 import '../repositories/user_repository.dart';
+import '../services/analytics_service.dart';
 import '../widgets/empty_state.dart';
 import 'chat_screen.dart';
 import '../core/config/marketplace_capabilities.dart';
@@ -30,6 +31,7 @@ class _MyRequestsScreenState extends State<MyRequestsScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService().logScreenView('my_requests');
     _loadUser();
 
     _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {

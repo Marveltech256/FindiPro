@@ -6,6 +6,7 @@ import '../models/chat_message.dart';
 import '../models/user_model.dart';
 import '../repositories/message_repository.dart';
 import '../repositories/user_repository.dart';
+import '../services/analytics_service.dart';
 import '../services/presence_service.dart';
 import 'auth/login_screen.dart';
 import 'quotation/quotation_maker_screen.dart';
@@ -48,6 +49,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    AnalyticsService().logScreenView('chat');
     _displayName = widget.otherUserName;
     _photoUrl = widget.otherUserPhotoUrl;
     _loadOtherUser();

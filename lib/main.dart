@@ -8,6 +8,7 @@ import 'core/config/supabase_config.dart';
 import 'core/theme/app_theme.dart';
 import 'firebase_options.dart';
 import 'main_screen.dart';
+import 'services/analytics_route_observer.dart';
 import 'services/analytics_service.dart';
 import 'services/presence_service.dart';
 import 'services/push_notification_service.dart';
@@ -65,6 +66,9 @@ class _FindiProAppState extends State<FindiProApp> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
       ServiceReminderService().checkPendingRemindersOnAppResume();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      AnalyticsService().flushEvents();
     }
   }
 
@@ -83,6 +87,7 @@ class _FindiProAppState extends State<FindiProApp> with WidgetsBindingObserver {
       builder: (context, _) {
         return MaterialApp(
           navigatorKey: appNavigatorKey,
+          navigatorObservers: [AnalyticsRouteObserver()],
           title: 'FindiPro',
           locale: LanguageService().currentLocale,
           supportedLocales:

@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../models/user_model.dart';
 import '../../repositories/review_repository.dart';
+import '../../services/app_review_service.dart';
 
 class WriteReviewScreen extends StatefulWidget {
   final UserModel provider;
@@ -147,6 +148,13 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
         rating: _rating,
         comment: _comment.text.trim().isNotEmpty ? _comment.text.trim() : null,
       );
+
+      if (_rating >= 4) {
+        // Trigger Google Play In-App Review after a positive provider rating.
+        AppReviewService().maybeRequestReview(
+          trigger: 'positive_provider_review',
+        );
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

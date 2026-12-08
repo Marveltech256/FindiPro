@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../../core/config/supabase_config.dart';
 import '../../repositories/user_repository.dart';
 import '../../services/admin_service.dart';
+import '../../services/analytics_service.dart';
 import '../../services/auth_service.dart';
+import 'admin_analytics_screen.dart';
 import 'admin_jobs_screen.dart';
 import 'admin_payments_screen.dart';
 import 'admin_reviews_screen.dart';
@@ -27,6 +29,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   late final AdminService _adminService;
   final UserRepository _userRepo = UserRepository();
   AdminMetrics? _metrics;
+  AppUsageSummary? _usage;
   bool _loading = true;
   bool _authorized = false;
 
@@ -80,9 +83,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     setState(() => _loading = true);
     try {
       final metrics = await _adminService.getDashboardMetrics();
+      final usage = await AnalyticsService().getUsageSummary(days: 7);
       if (mounted) {
         setState(() {
           _metrics = metrics;
+          _usage = usage;
           _loading = false;
         });
       }
@@ -440,12 +445,132 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       Colors.indigo),
                 ],
               ),
+            if (!_loading && _usage != null) ...[
+              const SizedBox(height: 20),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'App Usage & Pages (7d)',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const AdminAnalyticsScreen(),
+                                ),
+                              );
+                            },
+                            child: const Text('View Details'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _metricCard(
+                              'Events (24h)',
+                              '${_usage!.eventsLast24h}',
+                              Icons.bolt_outlined,
+                              Colors.green,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _metricCard(
+                              'Events (7d)',
+                              '${_usage!.totalEvents}',
+                              Icons.touch_app_outlined,
+                              const Color(0xFF06B6D4),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _metricCard(
+                              'Active Users',
+                              '${_usage!.activeUsers}',
+                              Icons.people_alt_outlined,
+                              Colors.indigo,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      if (_usage!.topPages.isEmpty)
+                        Text(
+                          'Page interaction counts will appear here as users browse the app.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else ...[
+                        const Text(
+                          'Top Interacted Pages',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ..._usage!.topPages.take(4).map(
+                              (entry) => Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 3),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      AdminAnalyticsScreen.formatScreenLabel(
+                                          entry.key),
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                    Text(
+                                      '${entry.count} views',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             const Text(
               'Management & Tools',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
+            _tile(context, 'App Usage & Page Analytics',
+                Icons.bar_chart_rounded, () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const AdminAnalyticsScreen(),
+                ),
+              );
+            }),
             _tile(context, 'All Users', Icons.people_outline, () {
               Navigator.push(context,
                   MaterialPageRoute(builder: (_) => const AdminUsersScreen()));

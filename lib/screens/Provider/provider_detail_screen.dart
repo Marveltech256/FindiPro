@@ -13,6 +13,8 @@ import '../../repositories/booking_repository.dart';
 import '../../repositories/review_repository.dart';
 import '../../repositories/service_repository.dart';
 import '../../repositories/user_repository.dart';
+import '../../services/analytics_service.dart';
+import '../../services/app_share_service.dart';
 import '../../services/presence_service.dart';
 import '../../services/service_reminder_service.dart';
 import '../auth/login_screen.dart';
@@ -51,6 +53,14 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
   void initState() {
     super.initState();
     _currentProvider = widget.provider;
+    AnalyticsService().logScreenView('provider_detail');
+    if (!_isSelf) {
+      AnalyticsService().logProviderView(
+        providerId: widget.provider.uid,
+        providerName: widget.provider.name,
+        category: widget.provider.category,
+      );
+    }
     _refreshProviderData();
     _loadReviews();
     _loadTrust();
@@ -402,6 +412,15 @@ class _ProviderDetailScreenState extends State<ProviderDetailScreen> {
             pinned: true,
             backgroundColor: const Color(0xFF0F172A),
             actions: [
+              IconButton(
+                tooltip: 'Share provider',
+                onPressed: () =>
+                    AppShareService().shareProvider(_currentProvider),
+                icon: const Icon(
+                  Icons.share_outlined,
+                  color: Colors.white,
+                ),
+              ),
               IconButton(
                 onPressed: _toggleSaved,
                 icon: Icon(

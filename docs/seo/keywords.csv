@@ -1,0 +1,46 @@
+market,keyword,cluster,search_intent,est_competition,ranking_opportunity,best_destination,priority
+Uganda,fundi app Uganda,app discovery,download,Low,High,Play custom listing (UG) + /find-service-providers-uganda/,Critical
+Uganda,find fundi near me,local hire,transactional,Low,High,Play custom listing (UG),Critical
+Uganda,plumber in Kampala,plumbing,transactional,Medium,High,/find-service-providers-uganda/ (future /uganda/kampala/plumbers/),Critical
+Uganda,electrician in Kampala,electrical,transactional,Medium,High,/find-service-providers-uganda/ (future /uganda/kampala/electricians/),Critical
+Uganda,mechanic near me Kampala,mechanics,transactional,Medium,High,/find-service-providers-uganda/ (future /uganda/kampala/mechanics/),Critical
+Uganda,cleaning services Kampala,cleaning,transactional,High,Medium,future /uganda/kampala/cleaners/,High
+Uganda,carpenter in Kampala,carpentry,transactional,Low,High,future /uganda/kampala/carpenters/,High
+Uganda,painters in Kampala,painting,transactional,Low,High,future /uganda/kampala/painters/,High
+Uganda,plumber Entebbe,plumbing,transactional,Low,High,future /uganda/entebbe/plumbers/,Medium
+Uganda,electrician Mukono,electrical,transactional,Low,High,future /uganda/mukono/electricians/,Medium
+Uganda,mechanic Wakiso,mechanics,transactional,Low,High,future /uganda/wakiso/mechanics/,Medium
+Uganda,service providers app Uganda,app discovery,download,Low,High,Play default listing + home page,Critical
+Uganda,how to get customers as a plumber in Uganda,provider acquisition,informational,Low,High,/for-service-providers/ + blog,High
+Uganda,how to find a reliable fundi,trust,informational,Low,High,blog article,High
+Uganda,cost of plumbing work in Kampala,pricing,informational,Low,Medium,blog article (only with sourced price data),Medium
+Uganda,gardener Kampala,gardening,transactional,Low,Medium,future /uganda/kampala/gardeners/,Medium
+Uganda,house cleaners near me,cleaning,transactional,Medium,Medium,Play listing,Medium
+Uganda,technician near me,general repair,transactional,Medium,Medium,Play listing,High
+East Africa,fundi app,app discovery,download,Medium,High,Play custom listing (EA),Critical
+East Africa,fundi wa bomba,plumbing (sw),transactional,Low,High,Play sw listing,High
+East Africa,fundi wa umeme,electrical (sw),transactional,Low,High,Play sw listing,High
+East Africa,fundi wa magari,mechanics (sw),transactional,Low,High,Play sw listing,High
+East Africa,plumber Nairobi,plumbing,transactional,High,Low,defer until KE supply exists,Low
+East Africa,electrician Dar es Salaam,electrical,transactional,Medium,Low,defer until TZ supply exists,Low
+East Africa,handyman Kigali,general repair,transactional,Low,Medium,defer until RW supply exists,Low
+East Africa,mama fua app,cleaning,download,Medium,Low,only if cleaning supply exists,Low
+Wider Africa,artisan app Nigeria,app discovery,download,High,Low,defer,Low
+Wider Africa,find plumber Lagos,plumbing,transactional,High,Low,defer,Low
+Wider Africa,handyman app Ghana,app discovery,download,Medium,Low,defer,Low
+Wider Africa,home services app South Africa,app discovery,download,High,Low,defer,Low
+Wider Africa,service provider marketplace Africa,brand/PR,informational,Medium,Medium,home page + press page,Medium
+Europe,trouver un artisan près de chez moi,app discovery (fr),download,High,Low,Play fr listing,Low
+Europe,find tradesperson near me,app discovery,download,High,Low,defer (UK competitors dominant),Low
+Europe,local services app,app discovery,download,High,Low,Play default listing,Low
+United States,find local handyman app,app discovery,download,Very High,Low,Play default listing,Low
+United States,hire a plumber near me,plumbing,transactional,Very High,Low,defer,Low
+Global,FindiPro,brand,navigational,Low,High,home page + Play listing + social profiles,Critical
+Global,FindiPro app,brand,navigational,Low,High,Play listing,Critical
+Global,FindiPro download,brand,download,Low,High,Play listing,Critical
+Global,app to find service providers,app discovery,download,Medium,Medium,Play default listing + home page,High
+Global,app to hire plumbers and electricians,app discovery,download,Medium,Medium,Play default listing,High
+Global,request quotes from local professionals,quotations,transactional,Medium,Medium,Play listing,Medium
+Global,how to choose a qualified mechanic,trust,informational,Medium,Medium,blog article,Medium
+Global,how to hire an electrician,trust,informational,Medium,Medium,blog article,Medium
+Global,how to get more customers for my business app,provider acquisition,informational,High,Low,/for-service-providers/,Medium

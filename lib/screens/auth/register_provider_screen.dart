@@ -7,6 +7,7 @@ import '../../core/widgets/findipro_logo.dart';
 import '../../models/verification_request.dart';
 import '../../repositories/user_repository.dart';
 import '../../repositories/verification_repository.dart';
+import '../../services/analytics_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/currency_service.dart';
 import '../../services/google_auth_service.dart';
@@ -400,10 +401,17 @@ class _RegisterProviderScreenState extends State<RegisterProviderScreen> {
             createdAt: DateTime.now(),
           );
           await _verifRepo.submitRequest(req);
+          AnalyticsService().logVerificationSubmitted(role: 'provider');
         } catch (e) {
           debugPrint('Verification request auto-submit note: $e');
         }
       }
+
+      AnalyticsService().logSignUpCompleted(
+        role: 'provider',
+        method: _googleAuthData != null ? 'google' : 'email',
+        category: _category,
+      );
 
       if (mounted) {
         if (photoUploadFailed) {

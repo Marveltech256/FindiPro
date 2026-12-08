@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/user_model.dart';
 import '../repositories/user_repository.dart';
+import '../services/analytics_service.dart';
 import '../services/saved_provider_service.dart';
 import 'provider/provider_detail_screen.dart';
 import '../widgets/empty_state.dart';
@@ -10,6 +11,7 @@ class _SavedScreenState extends State<SavedScreen>{List<String> _ids=[];bool _lo
   @override
   void initState() {
     super.initState();
+    AnalyticsService().logScreenView('saved_providers');
     _load();
   }
 

@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/widgets/findipro_logo.dart';
 import '../../main_screen.dart';
 import '../../repositories/user_repository.dart';
+import '../../services/analytics_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/otp_service.dart';
@@ -219,6 +220,11 @@ class _RegisterClientScreenState extends State<RegisterClientScreen> {
           phone: _phone.text.trim(),
         );
       }
+
+      AnalyticsService().logSignUpCompleted(
+        role: 'customer',
+        method: _googleAuthData != null ? 'google' : 'email',
+      );
 
       if (mounted) {
         if (photoUploadFailed) {

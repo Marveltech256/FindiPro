@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'web/website_shell.dart';
 import 'package:flutter/material.dart';
+import 'services/analytics_service.dart';
 import 'services/language_service.dart';
 import 'screens/explore/explore_screen.dart';
 import 'screens/categories/categories_screen.dart';
@@ -14,7 +15,23 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
+  static const _tabNames = ['explore', 'categories', 'messages', 'profile'];
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    AnalyticsService().logScreenView(_tabNames[_index]);
+  }
+
+  void _selectTab(int i) {
+    if (i == _index) return;
+    setState(() => _index = i);
+    if (i >= 0 && i < _tabNames.length) {
+      AnalyticsService().logScreenView(_tabNames[i]);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
@@ -26,7 +43,7 @@ class _MainScreenState extends State<MainScreen> {
     if (kIsWeb) {
       return WebsiteShell(
           index: _index,
-          onDestination: (i) => setState(() => _index = i),
+          onDestination: _selectTab,
           child: IndexedStack(index: _index, children: pages));
     }
     return ListenableBuilder(
@@ -35,7 +52,7 @@ class _MainScreenState extends State<MainScreen> {
             body: IndexedStack(index: _index, children: pages),
             bottomNavigationBar: NavigationBar(
                 selectedIndex: _index,
-                onDestinationSelected: (i) => setState(() => _index = i),
+                onDestinationSelected: _selectTab,
                 destinations: [
                   NavigationDestination(
                       icon: Icon(Icons.explore_outlined),

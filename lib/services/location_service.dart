@@ -1,19 +1,23 @@
 import 'dart:math' as math;
 import 'package:geolocator/geolocator.dart';
 import '../models/user_model.dart';
+import 'analytics_service.dart';
 
 class LocationService {
   static final LocationService _instance = LocationService._();
   factory LocationService() => _instance;
   LocationService._()
       : _platform = GeolocatorPlatform.instance,
-        _clock = DateTime.now;
+        _clock = DateTime.now,
+        _trackAnalytics = true;
   LocationService.forTesting(
       {required GeolocatorPlatform platform, DateTime Function()? clock})
       : _platform = platform,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _trackAnalytics = false;
   final GeolocatorPlatform _platform;
   final DateTime Function() _clock;
+  final bool _trackAnalytics;
   Position? _cachedPosition;
   Future<Position?>? _pending;
   bool _permissionRequested = false;
@@ -52,6 +56,15 @@ class LocationService {
           (!_permissionRequested || promptAgain)) {
         _permissionRequested = true;
         permission = await _platform.requestPermission();
+        if (_trackAnalytics) {
+          final status = (permission == LocationPermission.always ||
+                  permission == LocationPermission.whileInUse)
+              ? 'granted'
+              : (permission == LocationPermission.deniedForever
+                  ? 'denied_forever'
+                  : 'denied');
+          AnalyticsService().logLocationPermission(status: status);
+        }
       }
       if (permission != LocationPermission.always &&
           permission != LocationPermission.whileInUse) {
